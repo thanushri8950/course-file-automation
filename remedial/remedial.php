@@ -3,7 +3,7 @@
 require("../db.php");
 include ("../header/header.php");
 
-    $rid = $_GET['rid'];
+    $rid = isset($_GET['rid']) ? (int)$_GET['rid'] : 0;
 // if(isset($_GET['rid'])) 
 // {
 //     echo "get";
@@ -17,27 +17,31 @@ include ("../header/header.php");
 $id = $_SESSION['userid'];
 $sid = $_SESSION['sid'];
 $hasdata = 0;
-$qry = "SELECT remedial from remedial where id='$rid' ";
-$res = mysqli_query($db, $qry);
-$row = mysqli_fetch_assoc($res);
-$remedial = $row['remedial'];
-$count = mysqli_num_rows($res);
-if ($count) $hasdata = 1;
+$lookup = $db->prepare("SELECT remedial FROM remedial WHERE id = ? AND sid = ?");
+$lookup->bind_param('ii', $rid, $sid);
+$lookup->execute();
+$row = $lookup->get_result()->fetch_assoc();
+$lookup->close();
+$remedial = $row ? $row['remedial'] : '';
+if ($row) $hasdata = 1;
 
 if (isset($_POST['save_remedial']))
 {
-    $data = $_POST['data'];
+    $data = isset($_POST['data']) ? $_POST['data'] : '';
 
     if ($hasdata == 1)
     {
-      $qry = "UPDATE remedial set remedial='$data' where sid='$sid' and id='$rid' ";
-      mysqli_query($db, $qry);
+      $save = $db->prepare("UPDATE remedial SET remedial = ? WHERE sid = ? AND id = ?");
+      $save->bind_param('sii', $data, $sid, $rid);
     }
     else
     {
-        $qry = "INSERT INTO remedial VALUES ('$sid', '$data')";
-        mysqli_query($db, $qry);
+        $save = $db->prepare("INSERT INTO remedial (sid, date, remedial) VALUES (?, CURDATE(), ?)");
+        $save->bind_param('is', $sid, $data);
     }
+    $save->execute();
+    if (!$hasdata) $rid = (int)$db->insert_id;
+    $save->close();
 
     ?><script type="text/javascript">window.location.href="remedial.php?rid=<?php echo $rid ?>";</script><?php
 

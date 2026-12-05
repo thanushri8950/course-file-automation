@@ -1,5 +1,23 @@
 <?php
-$db = mysqli_connect("localhost","root","","courseplan") or die("Could not connect");
+// Use TCP explicitly so PHP does not depend on a MySQL socket path that can
+// differ between XAMPP and Homebrew installations.
+$dbHost = getenv('COURSEPLAN_DB_HOST') ?: '127.0.0.1';
+$dbUser = getenv('COURSEPLAN_DB_USER') ?: 'root';
+$dbPassword = getenv('COURSEPLAN_DB_PASSWORD');
+if ($dbPassword === false) $dbPassword = '';
+$dbName = getenv('COURSEPLAN_DB_NAME') ?: 'courseplan';
+$dbPort = (int)(getenv('COURSEPLAN_DB_PORT') ?: 3306);
+
+mysqli_report(MYSQLI_REPORT_OFF);
+$db = @mysqli_connect($dbHost, $dbUser, $dbPassword, $dbName, $dbPort);
+if (!$db) {
+    error_log('SJEC Course File database connection failed: ' . mysqli_connect_error());
+    http_response_code(503);
+    exit('The course database is unavailable. Start MySQL in XAMPP and refresh this page.');
+}
+if (!mysqli_set_charset($db, 'utf8mb4')) {
+    error_log('SJEC Course File could not set the database connection charset: ' . mysqli_error($db));
+}
 
 /**
  * Ensure a course has a status row before a page reads or updates its progress.

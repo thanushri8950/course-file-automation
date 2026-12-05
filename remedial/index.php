@@ -10,18 +10,21 @@ $sid = $_SESSION['sid'];
 
 if (isset($_GET['create']))
 {
-    $sql = "INSERT into remedial(`sid`, `date`) values('$sid', '".date("Y-m-d")."') ";
-    mysqli_query($db, $sql);
+    $insert = $db->prepare("INSERT INTO remedial (sid, date, remedial) VALUES (?, CURDATE(), '')");
+    $insert->bind_param('i', $sid);
+    $insert->execute();
+    $insert->close();
 
     ?><script type="text/javascript">window.location.href="index.php";</script><?php
 
 }
 if (isset($_GET['del_rid']))
 {
-    $rid = $_GET['del_rid'];
-
-    $sql = "DELETE from remedial where id='$rid' ";
-    mysqli_query($db, $sql);
+    $rid = (int)$_GET['del_rid'];
+    $delete = $db->prepare("DELETE FROM remedial WHERE id = ? AND sid = ?");
+    $delete->bind_param('ii', $rid, $sid);
+    $delete->execute();
+    $delete->close();
 
     ?><script type="text/javascript">window.location.href="index.php";</script><?php
 }

@@ -7,8 +7,18 @@ if (!isset($_SESSION['userid'])) {
 	exit;
 }
 if (isset($_GET['sid'])) {
-	$_SESSION['sid'] = (int)$_GET['sid'];
-	$_SESSION['subject_name'] = isset($_GET['subject_name']) ? $_GET['subject_name'] : '';
+	$requestedSid = (int)$_GET['sid'];
+	$courseLookup = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ? AND fid = ? LIMIT 1");
+	$courseLookup->bind_param('ii', $requestedSid, $_SESSION['userid']);
+	$courseLookup->execute();
+	$assignedCourse = $courseLookup->get_result()->fetch_assoc();
+	$courseLookup->close();
+	if (!$assignedCourse) {
+		header("Location:../dashboard/index.php");
+		exit;
+	}
+	$_SESSION['sid'] = (int)$assignedCourse['sid'];
+	$_SESSION['subject_name'] = $assignedCourse['subject_name'];
 	header("Location:coursefile.php");
 	exit;
 }

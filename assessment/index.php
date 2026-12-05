@@ -206,15 +206,18 @@ if ($userType === 'admin') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Course Assessment Sheet</title>
+    <title>Course Documents</title>
     <link rel="stylesheet" href="../css/bootstrap.min.css">
+    <link rel="stylesheet" href="../css/assessment-workflow.css">
+    <link rel="stylesheet" href="../css/drag-upload.css">
+    <script src="../js/drag-upload.js"></script>
     <style>
         .assessment-page { max-width: 1100px; margin: 28px auto; padding: 0 18px 40px; }
         .assessment-intro { margin-bottom: 22px; }
         .assessment-card { background: #fff; border: 1px solid #d9e0e8; border-radius: 8px; box-shadow: 0 4px 12px rgba(20, 40, 70, .08); margin-bottom: 18px; padding: 20px; }
         .assessment-card h3 { color: #283b68; font-size: 20px; margin: 0 0 14px; }
         .assessment-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-        .assessment-upload input[type=file] { min-width: 220px; flex: 1; }
+        .assessment-upload .sjc-dropzone { width: 100%; }
         .assessment-files { margin: 14px 0 0; padding-left: 20px; }
         .assessment-files li { margin: 6px 0; overflow-wrap: anywhere; }
         .assessment-hint { color: #536273; }
@@ -223,10 +226,13 @@ if ($userType === 'admin') {
 <body>
 <main class="assessment-page">
     <div class="assessment-intro">
-        <h2>Course Assessment Sheet</h2>
-        <p class="assessment-hint">Upload PDF or Excel sheets for this course. Files are grouped by assessment type.</p>
-        <p class="assessment-hint">Accepted formats: PDF, XLS, XLSX, XLSM. Maximum size: 20 MB per file.</p>
+        <h2>Course documents</h2>
     </div>
+
+    <section class="workflow-start-card">
+        <h3>Assessment workspace</h3>
+        <a class="btn btn-success" href="workflow.php<?php echo $userType === 'admin' ? '?sid=' . (int)$sid : ''; ?>">Open workspace</a>
+    </section>
 
     <?php if ($message !== '') { ?>
         <div class="alert alert-<?php echo assessment_h($messageType); ?>" role="alert"><?php echo assessment_h($message); ?></div>
@@ -235,12 +241,15 @@ if ($userType === 'admin') {
     <?php foreach ($categories as $categoryKey => $categoryLabel) { ?>
         <section class="assessment-card">
             <h3><?php echo assessment_h($categoryLabel); ?></h3>
-            <form class="assessment-upload" method="post" enctype="multipart/form-data">
+            <form class="assessment-upload sjc-upload-form" data-auto-upload="1" method="post" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?php echo assessment_h($_SESSION['assessment_csrf']); ?>">
                 <input type="hidden" name="category" value="<?php echo assessment_h($categoryKey); ?>">
                 <input type="hidden" name="MAX_FILE_SIZE" value="<?php echo $maxFileSize; ?>">
-                <input type="file" name="assessment_file" accept=".pdf,.xls,.xlsx,.xlsm" required>
-                <button class="btn btn-primary" type="submit">Upload sheet</button>
+                <label class="sjc-dropzone" for="assessment_file_<?php echo assessment_h($categoryKey); ?>">
+                    <strong>Drop a file here or choose a file</strong>
+                    <span class="sjc-upload-status">PDF, XLS, XLSX, or XLSM. Maximum size: 20 MB.</span>
+                    <input id="assessment_file_<?php echo assessment_h($categoryKey); ?>" type="file" name="assessment_file" accept=".pdf,.xls,.xlsx,.xlsm" required>
+                </label>
             </form>
 
             <?php if (count($filesByCategory[$categoryKey]) > 0) { ?>

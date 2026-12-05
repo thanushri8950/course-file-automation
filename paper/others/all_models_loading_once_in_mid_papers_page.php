@@ -32,6 +32,8 @@ if (isset($_GET['upload']))
     <script type="text/javascript" src="../js/jquery-1.9.1.min.js"></script>
     <script type="text/javascript" src="../js/jquery.min.js"></script>
     <script type="text/javascript" src="../js/bootstrap.min.js"></script>
+    <link rel="stylesheet" type="text/css" href="../../css/drag-upload.css">
+    <script type="text/javascript" src="../../js/drag-upload.js"></script>
 
     <style type="text/css">
     	.card
@@ -159,8 +161,7 @@ if (isset($_GET['upload']))
 	<script type="text/javascript">
 		function upload_pdf(path)
 		{	
-			$('#upload_pdf_form').attr("action","newindex.php?upload="+path);
-			$('.file_select').click();
+			window.sjcOpenLegacyUpload('upload_pdf_form', '.file_select', 'newindex.php?upload=' + encodeURIComponent(path));
 		}
 		
 	</script>

@@ -1,35 +1,38 @@
-<?php include("../header/admin_header.php") ?>
-
 <?php
-
-// session_start();
-if ($_SESSION['usertype']!="admin") header("Location:../login/index_login.php");
-
+include("../header/admin_header.php");
 require "../db.php";
 
-if (isset($_POST['adduser']))
-{
-  $usertype = $_POST['usertype'];
-  $username = $_POST['username'];
-  $name = $_POST['name'];
-  $email = $_POST['email'];
+$userMessage = '';
+$userMessageType = 'success';
+$otpEmail = '';
+if (isset($_POST['adduser'])) {
+  $usertype = isset($_POST['usertype']) ? $_POST['usertype'] : '';
+  $username = trim(isset($_POST['username']) ? $_POST['username'] : '');
+  $name = trim(isset($_POST['name']) ? $_POST['name'] : '');
+  $email = trim(isset($_POST['email']) ? $_POST['email'] : '');
 
-  $qry = "INSERT INTO `users`(`username`, `name`, `password`, `usertype`, `email`) VALUES ('$username', '$name', 'password', '$usertype', '$email') ";
-  mysqli_query($db, $qry);
-
-
-
-  ?>
-  <script> 
-    $(this).load("../phpMailer/index.php?email=<?php echo $email ?>", {}, ()=>{
-      alert("OTP sent to <?php echo $email ?>");
-    });
-  </script>
-  <?php
-
+  if (!in_array($usertype, array('faculty', 'admin'), true) || $username === '' || strlen($username) > 255 || $name === '' || strlen($name) > 255 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 40) {
+    $userMessage = 'Enter a valid role, username, name, and email address (maximum 40 characters).';
+    $userMessageType = 'danger';
+  } else {
+    $initialPassword = password_hash('password', PASSWORD_DEFAULT);
+    $insert = $db->prepare("INSERT INTO users (username, name, password, usertype, email, otp, reset_time) VALUES (?, ?, ?, ?, ?, 0, 0)");
+    if ($insert) {
+      $insert->bind_param('sssss', $username, $name, $initialPassword, $usertype, $email);
+      if ($insert->execute()) {
+        $userMessage = 'Account created. The local demo password is “password”.';
+        $otpEmail = $email;
+      } else {
+        $userMessage = 'Account could not be created. Check that the username and email are not already in use.';
+        $userMessageType = 'danger';
+      }
+      $insert->close();
+    } else {
+      $userMessage = 'Account could not be created because the database query failed.';
+      $userMessageType = 'danger';
+    }
+  }
 }
-
-
 ?>
 
 <!DOCTYPE html>
@@ -153,6 +156,7 @@ cursor: pointer;
 
 <h1 style="text-align: center;font-family:sans-serif;color: black">Add User</h1>
 <div class="contact">
+<?php if ($userMessage !== '') { ?><div class="alert alert-<?php echo htmlspecialchars($userMessageType, ENT_QUOTES, 'UTF-8'); ?>" role="alert"><?php echo htmlspecialchars($userMessage, ENT_QUOTES, 'UTF-8'); ?></div><?php } ?>
 <form method="post" >
   Usertype : 
   <select name="usertype" id="select">
@@ -172,6 +176,15 @@ Email :
 
 <input type="submit"  name="adduser" value="Submit">        
 </form>
+<?php if ($otpEmail !== '') { ?>
+<script>
+(function () {
+  var request = new XMLHttpRequest();
+  request.open('GET', '../PHPMailer/index.php?email=' + encodeURIComponent(<?php echo json_encode($otpEmail); ?>), true);
+  request.send();
+})();
+</script>
+<?php } ?>
 
 </body>
 </html>

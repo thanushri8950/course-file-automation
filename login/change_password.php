@@ -1,37 +1,47 @@
 <?php
-include ("header.php");
 require("../db.php");
-// echo (15*60+time())-time();
-if (isset($_POST['change']))
-{
-    $email = $_POST['email'];
-    $otp = $_POST['otp'];
-    $password1 = $_POST['password1'];
-    $password2 = $_POST['password2'];
+$email = isset($_POST['email']) ? trim($_POST['email']) : '';
+$otp = isset($_POST['otp']) ? trim((string)$_POST['otp']) : '';
+$resetError = '';
 
-    $qry = "SELECT * from users where email='$email' ";
-    $res = mysqli_query($db, $qry);
-    $data = mysqli_fetch_assoc($res);
+if ($email === '' || $otp === '') {
+    header("Location:otp.php?error=otp_time");
+    exit;
+}
 
-    if ($data['otp']==$otp && $password1==$password2)
-    {
-        $qry = "UPDATE users set password='$password1' where email='$email' ";
-        mysqli_query($db, $qry);
+$lookup = $db->prepare("SELECT userid, otp, reset_time FROM users WHERE email = ? LIMIT 1");
+$lookup->bind_param('s', $email);
+$lookup->execute();
+$user = $lookup->get_result()->fetch_assoc();
+$lookup->close();
+$otpIsValid = $user && hash_equals((string)$user['otp'], $otp) && (int)$user['reset_time'] > 0 && (time() - (int)$user['reset_time']) <= 900;
 
-        ?><script>window.location.href="logout.php"</script><?php
+if (!$otpIsValid) {
+    header("Location:otp.php?" . http_build_query(array('email' => $email, 'error' => 'otp_time')));
+    exit;
+}
+
+if (isset($_POST['change'])) {
+    $password1 = isset($_POST['password1']) ? (string)$_POST['password1'] : '';
+    $password2 = isset($_POST['password2']) ? (string)$_POST['password2'] : '';
+    if ($password1 === '' || $password1 !== $password2) {
+        $resetError = 'The passwords do not match. Enter them again.';
+    } else {
+        $passwordHash = password_hash($password1, PASSWORD_DEFAULT);
+        $update = $db->prepare("UPDATE users SET password = ?, otp = 0, reset_time = 0 WHERE userid = ?");
+        $userId = (int)$user['userid'];
+        $update->bind_param('si', $passwordHash, $userId);
+        if ($update->execute()) {
+            $update->close();
+            header("Location:logout.php");
+            exit;
+        }
+        $update->close();
+        $resetError = 'The password could not be updated. Please try again.';
     }
 }
 
-$email = $_POST['email'];
-$otp = $_POST['otp'];
-
-
-$qry = "SELECT * from users where email='$email' ";
-$res = mysqli_query($db, $qry);
-$data = mysqli_fetch_assoc($res);
-if ($data['otp']!=$otp || (time()-$data['reset_time'])>900) header("Location:otp.php?email=$email&error=otp_time");
-
-
+include ("header.php");
 ?>
 
 <!DOCTYPE html>
@@ -224,9 +234,10 @@ background: linear-gradient(to right, #667db6, #0082c8, #0082c8, #667db6); /* W3
 					            <h4 class="modal-title">Reset Password</h4>
 					        </div>
 					        <div class="modal-body">
+						            <?php if ($resetError !== '') { ?><p class="text-danger" role="alert"><?php echo htmlspecialchars($resetError, ENT_QUOTES, 'UTF-8'); ?></p><?php } ?>
 					            <form action="" method="post">
-                                    <input type="text" name="email" value="<?php echo $email ?>" hidden>
-                                    <input type="text" name="otp" value="<?php echo $otp ?>" hidden>
+	                                    <input type="hidden" name="email" value="<?php echo htmlspecialchars($email, ENT_QUOTES, 'UTF-8'); ?>">
+	                                    <input type="hidden" name="otp" value="<?php echo htmlspecialchars($otp, ENT_QUOTES, 'UTF-8'); ?>">
 					                <div class="form-group">
 					                    <div class="input-group">
 					                        <span class="input-group-addon"><i class="fa fa-lock"></i></span>

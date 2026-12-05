@@ -10,7 +10,13 @@ if(!isset($_SESSION['userid']))
 
 $un = $_SESSION['username'];
 $sid = $_SESSION['sid'];
-$page = $_GET['page'];
+$page = isset($_GET['page']) ? $_GET['page'] : '';
+$validPages = array('individual_timetable', 'class_timetable', 'course_plan', 'lesson_plan', 'notes', 'co_po_attainment', 'bright_student', 'old_question_papers');
+if (!in_array($page, $validPages, true)) {
+    http_response_code(400);
+    exit('Invalid course file category.');
+}
+$sid = (int)$sid;
 $pagename = ucwords(preg_replace('/_/', " ", $page));
 
 
@@ -44,7 +50,7 @@ else if ($page == "co_po_attainment")
     $qry = "SELECT co_po from status where sid='$sid' ";
     $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['co_po'];
 }
-else if ($page == "bright_student" or $page = "old_question_papers")
+else if ($page == "bright_student" || $page == "old_question_papers")
 {
     ?><style type="text/css">
         #sta
@@ -99,16 +105,32 @@ if (isset($_GET['send']))
 
 if (isset($_POST['new_file']))
 {
-    $filename = $_POST['filename'];
-    $filetype = pathinfo($_FILES["file"]["name"],PATHINFO_EXTENSION);
-    $path = "uploads/".$page."/".$sid."_".$filename.".".$filetype;
-
-    if ($filetype!="php") 
-        move_uploaded_file($_FILES["file"]["tmp_name"], $path);
-    ?><script type="text/javascript">window.location.href="index.php?page=<?php echo $page ?>";</script><?php
-
-
-    // if (pathinfo($_GET['upload'],PATHINFO_EXTENSION)=="pdf")
+    $upload = isset($_FILES['file']) ? $_FILES['file'] : null;
+    $allowedTypes = array('pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif');
+    if (!$upload || $upload['error'] !== UPLOAD_ERR_OK || $upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) {
+        http_response_code(400);
+        exit('Choose a file smaller than 20 MB and try again.');
+    }
+    $extension = strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION));
+    if (!in_array($extension, $allowedTypes, true) || !is_uploaded_file($upload['tmp_name'])) {
+        http_response_code(400);
+        exit('This file type is not supported. Use PDF, Office documents, or an image.');
+    }
+    $baseName = pathinfo(basename(str_replace('\\', '/', $upload['name'])), PATHINFO_FILENAME);
+    $safeName = trim(substr(preg_replace('/[^A-Za-z0-9_-]+/', '_', $baseName), 0, 80), '_-');
+    if ($safeName === '') $safeName = 'course_file';
+    $targetDirectory = __DIR__ . '/uploads/' . $page;
+    if (!is_dir($targetDirectory) && !mkdir($targetDirectory, 0750, true) && !is_dir($targetDirectory)) {
+        http_response_code(500);
+        exit('The upload folder could not be created.');
+    }
+    $destination = $targetDirectory . '/' . $sid . '_' . $safeName . '.' . $extension;
+    if (!move_uploaded_file($upload['tmp_name'], $destination)) {
+        http_response_code(500);
+        exit('The file could not be saved. Please try again.');
+    }
+    echo '<script>window.location.replace("index.php?page=' . $page . '&uploaded=1");</script>';
+    exit;
 }
 if (isset($_GET['delete']))
 {
@@ -136,6 +158,8 @@ $file = glob ("./uploads/$page/$sid.*");
     <head>
         <title>File Upload</title>
         <link rel="stylesheet" type="text/css" href="../css/bootstrap.css">
+        <link rel="stylesheet" type="text/css" href="../css/drag-upload.css">
+        <script type="text/javascript" src="../js/drag-upload.js"></script>
         <script type="text/javascript" src="../js/jquery-1.9.1.min.js"></script>
         <script type="text/javascript" src="../js/jquery.min.js"></script>
         <script type="text/javascript" src="../js/bootstrap.min.js"></script>
@@ -201,15 +225,14 @@ $file = glob ("./uploads/$page/$sid.*");
 
         <h3 style="margin: 0;margin-top: 20px;text-align: center; padding-bottom: 40px;"><?php echo $pagename ?></h3>
         <div class="container card_upload">
-            <form method="post" action="" enctype="multipart/form-data">
-                <div class="row">
-                    <div class="col-sm-1"></div>
-                    <div class="col-sm-3" style="padding: 0;">File Upload : </div>
-                    <div class="col-sm-5 input"><input style="height: 25px;" type="text" name="filename" placeholder="File Name"></div>
-                    <div class="" hidden><input style="height: 25px;" type="file" name="file" id="new_file_select" onchange="$('#newfile_submit').click();"></div>
-                    <div class="col-sm-3"><input type="button" value="Upload" onclick="document.getElementById('new_file_select').click();" /></div>
-                    <input id="newfile_submit" type="submit" name="new_file" value="Upload" hidden>
-                </div>
+            <?php if (isset($_GET['uploaded'])) { ?><div class="alert alert-success" role="status">File uploaded successfully.</div><?php } ?>
+            <form class="sjc-upload-form" data-auto-upload="1" method="post" action="" enctype="multipart/form-data">
+                <label class="sjc-dropzone" for="new_file_select">
+                    <strong>Drop a file here or choose a file</strong>
+                    <span class="sjc-upload-status">The file name is added automatically. Maximum size: 20 MB.</span>
+                    <input type="file" name="file" id="new_file_select" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif" required>
+                </label>
+                <input id="newfile_submit" type="submit" name="new_file" value="Upload" hidden>
             </form>
         </div>
 

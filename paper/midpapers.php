@@ -43,6 +43,8 @@ $upload_files = array("paper", "scheme", "key", "marks", "sample_papers");
     <script type="text/javascript" src="../js/jquery-1.9.1.min.js"></script>
     <script type="text/javascript" src="../js/jquery.min.js"></script>
     <script type="text/javascript" src="../js/bootstrap.min.js"></script>
+    <link rel="stylesheet" type="text/css" href="../css/drag-upload.css">
+    <script type="text/javascript" src="../js/drag-upload.js"></script>
 
     <meta http-equiv=”Pragma” content=”no-cache”>
     <meta http-equiv=”Expires” content=”-1″>
@@ -203,8 +205,7 @@ $upload_files = array("paper", "scheme", "key", "marks", "sample_papers");
     <script type="text/javascript">
         function upload_pdf(path)
         {   
-            $('#upload_pdf_form').attr("action","midpapers.php?upload="+path);
-            $('.file_select').click();
+            window.sjcOpenLegacyUpload('upload_pdf_form', '.file_select', 'midpapers.php?upload=' + encodeURIComponent(path));
         }
 
         function loadmodel(path)

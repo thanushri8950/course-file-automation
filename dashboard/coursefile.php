@@ -8,12 +8,17 @@ if(!isset($_SESSION['userid'])) { header("Location:../login/index_login.php"); e
 if (isset($_GET['sid']))
 {
   $sid = (int)$_GET['sid'];
-  $query = mysqli_prepare($db, "SELECT s.sid, s.subject_name FROM subjects s WHERE s.sid = ?");
-  mysqli_stmt_bind_param($query, "i", $sid);
-  mysqli_stmt_execute($query);
-  $result = mysqli_stmt_get_result($query);
-  $course = $result ? mysqli_fetch_assoc($result) : null;
-  mysqli_stmt_close($query);
+  if (isset($_SESSION['usertype']) && $_SESSION['usertype'] === 'admin') {
+    $query = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ?");
+    $query->bind_param('i', $sid);
+  } else {
+    $query = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ? AND fid = ?");
+    $userId = (int)$_SESSION['userid'];
+    $query->bind_param('ii', $sid, $userId);
+  }
+  $query->execute();
+  $course = $query->get_result()->fetch_assoc();
+  $query->close();
 
   if (!$course) {
     header("Location:../dashboard/index.php");
@@ -114,6 +119,21 @@ th,td
 <body>
 
 <div class="container">
+  <section class="sjec-assessment-launch" aria-labelledby="assessment-launch-title">
+    <div class="sjec-assessment-launch__copy">
+      <h1 id="assessment-launch-title">Assessment workspace</h1>
+    </div>
+    <div class="sjec-assessment-launch__actions">
+      <a class="sjec-assessment-launch__primary" href="../assessment/workflow.php">Open assessment workflow <span aria-hidden="true">→</span></a>
+      <a class="sjec-assessment-launch__secondary" href="../assessment/index.php">Course documents</a>
+    </div>
+  </section>
+  <style>
+    .sjec-assessment-launch{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:28px 0 20px;padding:26px 30px;border:1px solid #d8e6df;border-left:5px solid #18865c;border-radius:14px;background:linear-gradient(115deg,#f1faf5,#fff 75%);box-shadow:0 8px 24px rgba(24,56,42,.06)}
+    .sjec-assessment-launch__copy{max-width:650px}.sjec-assessment-launch h1{margin:7px 0 8px;color:#173d2d;font-size:25px;font-weight:750}
+    .sjec-assessment-launch__actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.sjec-assessment-launch__primary,.sjec-assessment-launch__secondary{display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:12px 17px;border-radius:8px;font-weight:700;text-decoration:none!important;white-space:nowrap}.sjec-assessment-launch__primary{background:#167950;color:#fff}.sjec-assessment-launch__primary:hover{background:#105f3e;color:#fff}.sjec-assessment-launch__secondary{border:1px solid #cfdcd5;color:#315347;background:#fff}.sjec-assessment-launch__secondary:hover{border-color:#167950;color:#167950}
+    @media(max-width:760px){.sjec-assessment-launch{align-items:flex-start;flex-direction:column;padding:21px}.sjec-assessment-launch__actions{width:100%}.sjec-assessment-launch__primary,.sjec-assessment-launch__secondary{flex:1}}
+  </style>
   <div class="row">
     <div class="col-sm-12">
       <!-- <img src="download.png" style="margin-left: 350px; margin-top: 250px;"> -->

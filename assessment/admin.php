@@ -25,7 +25,7 @@ include("../header/admin_header.php");
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Course Assessment Sheets</title>
+    <title>Assessment Management</title>
     <link rel="stylesheet" href="../css/bootstrap.min.css">
     <style>
         .assessment-admin { margin: 30px 30px 40px 230px; }
@@ -38,8 +38,7 @@ include("../header/admin_header.php");
 </head>
 <body>
 <main class="assessment-admin">
-    <h2>Course Assessment Sheets</h2>
-    <p>Select a course to view or upload its assessment files.</p>
+    <h2>Assessment management</h2>
     <div class="table-wrap">
         <table class="table table-striped table-bordered">
             <thead>

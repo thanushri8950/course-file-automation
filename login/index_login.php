@@ -1,7 +1,11 @@
 <?php
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+if (isset($_SESSION['userid'])) {
+	$destination = isset($_SESSION['usertype']) && $_SESSION['usertype'] === 'admin' ? '../admin/' : '../dashboard/';
+	header("Location:" . $destination);
+	exit;
+}
 include ("header.php");
-
-if(isset($_SESSION['userid'])) header("Location:../dashboard");
 ?>
 
 <!DOCTYPE html>
