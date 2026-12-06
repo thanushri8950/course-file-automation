@@ -10,7 +10,23 @@
   --sjc-canvas: #f4f6fa;
 }
 
-body { color: var(--sjc-ink); }
+*, *::before, *::after { box-sizing: border-box; }
+html { min-width: 320px; scroll-behavior: smooth; }
+body { margin: 0; color: var(--sjc-ink); font-family: "Helvetica Neue", Arial, sans-serif; line-height: 1.5; }
+img { max-width: 100%; }
+a { transition: color .16s ease, background-color .16s ease, border-color .16s ease; }
+body:has(#sidebar) { min-height: 100vh; background: var(--sjc-canvas); }
+body:has(#sidebar) .container { width: 100% !important; max-width: 1320px; }
+body:has(#sidebar) h1, body:has(#sidebar) h2, body:has(#sidebar) h3, body:has(#sidebar) h4 { color: var(--sjc-navy); line-height: 1.25; }
+body:has(#sidebar) input[type="text"], body:has(#sidebar) input[type="email"], body:has(#sidebar) input[type="number"], body:has(#sidebar) input[type="date"], body:has(#sidebar) input[type="password"], body:has(#sidebar) select, body:has(#sidebar) textarea {
+  max-width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid #d4dae5; border-radius: 8px; background-color: #fff; color: var(--sjc-ink); box-shadow: 0 1px 2px rgba(20,35,60,.03); transition: border-color .16s ease, box-shadow .16s ease;
+}
+body:has(#sidebar) input[type="text"]:focus, body:has(#sidebar) input[type="email"]:focus, body:has(#sidebar) input[type="number"]:focus, body:has(#sidebar) input[type="date"]:focus, body:has(#sidebar) input[type="password"]:focus, body:has(#sidebar) select:focus, body:has(#sidebar) textarea:focus { border-color: var(--sjc-blue); outline: 0; box-shadow: 0 0 0 3px rgba(52,119,189,.13); }
+body:has(#sidebar) input[type="checkbox"], body:has(#sidebar) input[type="radio"] { width: auto; min-height: 0; accent-color: var(--sjc-blue); }
+body:has(#sidebar) table.table { width: 100% !important; margin-bottom: 0; border: 1px solid var(--sjc-line); border-radius: 10px; background: #fff; }
+body:has(#sidebar) table.table th { color: #fff; background: var(--sjc-navy); }
+body:has(#sidebar) table.table td, body:has(#sidebar) table.table th { padding: 11px 12px; border-color: var(--sjc-line); vertical-align: middle; }
+body:has(#sidebar) .table-responsive { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 10px; }
 .navbar-inverse { background-color: var(--sjc-navy) !important; border-color: var(--sjc-navy) !important; }
 .navbar-inverse .navbar-brand, .navbar-inverse .navbar-nav > li > a { color: #fff !important; }
 .navbar-inverse .navbar-nav > li > a:hover, .navbar-inverse .navbar-nav > li > a:focus { color: var(--sjc-gold) !important; }
@@ -45,7 +61,22 @@ body { color: var(--sjc-ink); }
   color: #fff;
   box-shadow: 8px 10px 24px rgba(23, 27, 89, .14);
 }
+#sidebar { position: fixed; top: 76px; bottom: 0; overflow-y: auto; overflow-x: hidden; }
+#sidebar:not(.active) { margin-left: 0; }
+#sidebar .custom-menu .btn { display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border-radius: 12px; }
+#sidebar .custom-menu .btn i { margin: 0 !important; font-size: 16px; }
+#sidebar .custom-menu .sjc-menu-label { margin-left: 7px; font-size: 13px; font-weight: 700; }
+#sidebar .custom-menu .btn.btn-primary:after { transform: none !important; border-radius: 10px !important; }
+#sidebar:not(.active) .custom-menu { top: 12px; right: 10px; margin: 0; }
+#sidebar:not(.active) .custom-menu .btn { width: 42px; height: 42px; }
+#sidebar:not(.active) .custom-menu .sjc-menu-label { display: none; }
+#sidebar.active .custom-menu { position: fixed; top: 88px; left: 8px; right: auto; margin: 0; }
+#sidebar.active .custom-menu .btn { width: auto; min-width: 78px; height: 44px; padding: 0 12px; border-radius: 10px; color: #fff !important; background: var(--sjc-blue) !important; border-color: var(--sjc-blue) !important; }
+#sjc-sidebar-backdrop { display: none; }
+body.sjc-sidebar-open #sjc-sidebar-backdrop { position: fixed; z-index: 20; inset: 76px 0 0; display: block; background: rgba(17, 24, 54, .24); }
 #sidebar h1 { font-size: 20px !important; }
+#sidebar > .p-4 { padding: 24px !important; }
+#sidebar ul.list-unstyled { margin: 0; padding: 0; }
 #sidebar h1 .logo { display: flex; align-items: center; gap: 11px; color: #fff !important; font-size: 17px; line-height: 1.2; text-decoration: none; }
 #sidebar h1 .logo img { width: 54px; height: 54px; padding: 3px; border-radius: 50%; background: #fff; object-fit: contain; }
 #sidebar h1 .logo span { color: #b9c9fa !important; font-size: 12px !important; margin-top: 4px; }
@@ -57,7 +88,7 @@ body { color: var(--sjc-ink); }
 
 /* Faculty academic-year dashboard */
 body.sjc-dashboard-page { min-height: 100vh; background: var(--sjc-canvas) !important; font-family: "Helvetica Neue", Arial, sans-serif; }
-.sjc-dashboard { max-width: 1240px; margin: 0 auto; padding: 34px 30px 24px; }
+.sjc-dashboard { width: min(100%, 1320px); max-width: 1320px; margin: 0 auto; padding: clamp(18px,3vw,34px) clamp(14px,2.5vw,30px) 24px; }
 .sjc-welcome { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 26px 30px; border: 1px solid #e4e9f2; border-left: 5px solid var(--sjc-green); border-radius: 14px; background: linear-gradient(110deg,#fff 55%,#f0f5fb); box-shadow: 0 8px 24px rgba(23,27,89,.05); }
 .sjc-kicker { margin: 0 0 8px; color: var(--sjc-green); font-size: 11px; font-weight: 800; letter-spacing: .12em; }
 .sjc-welcome h1 { margin: 0; color: var(--sjc-navy); font-size: clamp(26px,3vw,36px); font-weight: 750; }
@@ -108,11 +139,92 @@ body:has(.account_options) table.table td, body:has(.account_options) table.tabl
 .account_options h3 { color: var(--sjc-navy); }
 .account_options a { color: var(--sjc-blue); font-weight: 600; }
 
+/* Course overview layout */
+.sjc-coursefile-page { padding: 0 clamp(14px,2.5vw,30px) 36px; }
+.sjc-coursefile-status-wrap { margin-top: 16px; }
+.sjc-coursefile-page #myTable { width: 100% !important; max-width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; overflow: hidden; border: 1px solid var(--sjc-line); border-radius: 10px; background: #fff; }
+.sjc-coursefile-page #myTable th { padding: 13px 15px; border: 0; color: #fff; background: var(--sjc-navy); font-size: 15px; }
+.sjc-coursefile-page #myTable td { padding: 10px 15px; border-color: var(--sjc-line); vertical-align: middle; }
+.sjc-coursefile-page #myTable td:last-child, .sjc-coursefile-page #myTable th:last-child { width: 88px; text-align: center; }
+.sjc-coursefile-page #myTable img { width: 23px; height: 23px; vertical-align: middle; }
+.sjc-coursefile-page #myTable font { font-size: 14px !important; }
+.sjc-coursefile-page .account_options { min-height: 100%; }
+.sjc-coursefile-page .account_options h3 { margin-top: 0; }
+.sjc-admin-page { width: min(100%, 1440px); margin: 0 auto; padding: 26px clamp(14px,2.5vw,30px) 44px; }
+.sjc-admin-heading { margin-bottom: 18px; }
+.sjc-admin-heading h1 { margin: 0 0 5px; color: var(--sjc-navy); font-size: clamp(24px,2.5vw,32px); font-weight: 750; }
+.sjc-admin-heading p { margin: 0; color: var(--sjc-muted); }
+.sjc-year-filter-card, .sjc-admin-table-card { margin: 14px 0; padding: clamp(16px,2.2vw,24px); border: 1px solid var(--sjc-line); border-radius: 13px; background: #fff; box-shadow: 0 5px 18px rgba(23,27,89,.045); }
+.sjc-year-filter { display: flex; align-items: end; gap: 12px; max-width: 510px; }
+.sjc-year-filter label { display: block; margin-bottom: 7px; color: var(--sjc-ink); font-weight: 700; }
+.sjc-year-filter select { width: 100%; margin-top: 0; }
+.sjc-year-filter__field { flex: 1; }
+.sjc-admin-table-wrap { width: 100%; overflow-x: auto; }
+.sjc-admin-table { width: 100%; margin: 0; border-collapse: separate; border-spacing: 0; }
+.sjc-admin-table th { padding: 12px 10px; color: #fff; background: var(--sjc-navy); text-align: left; }
+.sjc-admin-table td { padding: 11px 10px; border-bottom: 1px solid var(--sjc-line); vertical-align: middle; }
+.sjc-admin-table tbody tr:nth-child(even) { background: #f8fafd; }
+.sjc-admin-table tbody tr:hover { background: #eff5fb; }
+.sjc-admin-table .sjc-admin-actions button { width: auto; min-width: 62px; padding: 7px 10px; border: 0; border-radius: 7px; color: #fff; font-size: 12px; }
+.sjc-admin-table .sjc-admin-actions .btn { background: var(--sjc-blue); }
+.sjc-admin-table .sjc-admin-actions .btn2 { background: #ba4451; }
+.sjc-admin-table .sjc-admin-actions .btn2:hover { background: #9c303d; }
+.sjc-admin-empty { margin: 0; padding: 14px 16px; border-radius: 9px; background: #f2f6fb; color: var(--sjc-muted); }
+body:has(#sidebar) .alert { max-width: 1320px; margin: 12px auto; border-radius: 9px; }
+.sjc-review-page { max-width: none; }
+.sjc-review-card { width: 100%; }
+.sjc-review-table { min-width: 1380px; }
+.sjc-review-table th { white-space: normal; text-align: center; }
+.sjc-review-table td { text-align: center; }
+.sjc-review-complete { color: #14835f; font-size: 18px; font-weight: 800; }
+.sjc-review-pending { color: #98a0ae; }
+.sjc-review-no-results { padding: 28px !important; color: var(--sjc-muted); text-align: center !important; }
+.assessment-admin { width: calc(100% - 332px); max-width: 1320px; margin: 28px 32px 40px 300px !important; }
+.assessment-admin h2 { text-align: center; }
+.assessment-admin .table-wrap { width: 100%; overflow-x: auto; border-radius: 10px; }
+.assessment-admin table { min-width: 760px; }
+
+@media (max-width: 1080px) {
+  .sjc-admin-table, .sjc-admin-table tbody, .sjc-admin-table tr, .sjc-admin-table td { display: block; width: 100%; }
+  .sjc-admin-table thead { display: none; }
+  .sjc-admin-table tbody tr { margin-bottom: 12px; padding: 7px 12px; border: 1px solid var(--sjc-line); border-radius: 10px; background: #fff !important; box-shadow: 0 3px 11px rgba(23,27,89,.04); }
+  .sjc-admin-table td { display: grid; grid-template-columns: minmax(105px,35%) minmax(0,1fr); gap: 10px; padding: 8px 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .sjc-admin-table td::before { content: attr(data-label); color: var(--sjc-muted); font-size: 12px; font-weight: 700; }
+  .sjc-admin-table td.sjc-admin-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--sjc-line); }
+  .sjc-admin-table td.sjc-admin-actions::before { content: "Actions"; width: 100%; }
+  .sjc-review-table { min-width: 0; }
+  .sjc-review-table, .sjc-review-table tbody, .sjc-review-table tr, .sjc-review-table td { display: block; width: 100%; }
+  .sjc-review-table thead { display: none; }
+  .sjc-review-table tbody tr { margin: 0 0 14px; padding: 9px 14px; border: 1px solid var(--sjc-line); border-radius: 12px; background: #fff !important; box-shadow: 0 4px 14px rgba(23,27,89,.055); }
+  .sjc-review-table td { display: grid; grid-template-columns: minmax(145px, 38%) minmax(0,1fr); gap: 12px; padding: 9px 0; border: 0; text-align: left; overflow-wrap: anywhere; }
+  .sjc-review-table td::before { content: attr(data-label); color: var(--sjc-muted); font-size: 12px; font-weight: 700; }
+  .sjc-review-table .sjc-review-no-results { display: block; text-align: center !important; }
+}
+
+@media (max-width: 1080px) {
+  .sjc-course-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sjc-welcome { padding: 22px; }
+}
 @media (max-width: 800px) {
   .sjc-dashboard { padding: 20px 16px; }
-  .sjc-course-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .header { padding: 9px 12px !important; }
+  .sjc-coursefile-page > .row > .col-sm-12 > .container > .row { display: flex; flex-wrap: wrap; }
+  .sjc-coursefile-page > .row > .col-sm-12 > .container > .row > [class*="col-"] { width: 100%; }
+  .header { position: sticky; top: 0; z-index: 10; padding: 9px 12px !important; }
   .sjc-brand__text strong { font-size: 14px; }
+  #sidebar { top: 76px; z-index: 30; width: min(270px, 86vw); max-width: min(270px, 86vw); min-width: min(270px, 86vw); }
+  #sidebar.active { margin-left: calc(-1 * min(270px, 86vw)); }
+  #sidebar.active .custom-menu { top: 15px; left: calc(50vw - 22px); }
+  #sidebar.active .custom-menu .btn { width: 44px; min-width: 44px; height: 44px; padding: 0; }
+  #sidebar.active .custom-menu .sjc-menu-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  .sjc-dashboard, .sjc-coursefile-page, .sjc-admin-page { width: 100%; margin-left: 0; }
+  .assessment-admin { width: auto; margin: 24px 14px 36px !important; }
+  .assessment-admin table { min-width: 0; }
+  .assessment-admin table, .assessment-admin tbody, .assessment-admin tr, .assessment-admin td { display: block; width: 100%; }
+  .assessment-admin thead { display: none; }
+  .assessment-admin tbody tr { margin-bottom: 14px; padding: 9px 13px; border: 1px solid var(--sjc-line); border-radius: 11px; background: #fff; box-shadow: 0 4px 14px rgba(23,27,89,.05); }
+  .assessment-admin td { display: grid; grid-template-columns: minmax(112px, 36%) minmax(0,1fr); gap: 10px; padding: 9px 0 !important; border: 0 !important; text-align: left; overflow-wrap: anywhere; }
+  .assessment-admin td::before { content: attr(data-label); color: var(--sjc-muted); font-size: 12px; font-weight: 700; }
+  .assessment-admin td[colspan] { display: block; text-align: center; }
 }
 @media (max-width: 560px) {
   .sjc-welcome { padding: 20px 17px; }
@@ -124,4 +236,40 @@ body:has(.account_options) table.table td, body:has(.account_options) table.tabl
   .sjc-brand__logo { width: 42px; height: 42px; }
   .sjc-brand__text small { font-size: 9px; }
   body:has(.account_options) table.table { width: 100% !important; }
+  .sjc-year-filter { max-width: none; }
+  .sjc-year-panel, .sjc-semester { margin-top: 14px; }
+  .sjc-course-card { min-height: 0; }
+  .header .menu ul { gap: 5px; }
+  .header .menu li[style*="float: right"] { margin: 0 !important; padding: 5px !important; font-size: 12px !important; }
+  .header .menu li[style*="float: right"] a { font-size: 12px !important; }
+}
+
+/* Centered, compact admin course list */
+.sjc-admin-page { max-width: 1320px; padding-top: clamp(24px,4vh,42px); }
+.sjc-admin-page > .sjc-admin-heading { margin: 0 auto 22px; text-align: center; }
+.sjc-admin-page > .sjc-year-filter-card { width: min(100%, 520px); margin: 0 auto 22px; padding: 20px 24px; justify-content: center; }
+.sjc-year-filter__field { width: 100%; max-width: 390px; }
+.sjc-year-filter__field label { text-align: center; }
+.sjc-year-filter__field select { min-height: 48px; text-align: center; }
+.sjc-admin-page > .sjc-admin-empty { width: min(100%, 760px); margin: 0 auto; text-align: center; }
+.sjc-admin-table-card { width: 100%; margin: 0 auto; padding: clamp(16px,2vw,24px); }
+.sjc-admin-table-card > .sjc-admin-heading { text-align: center; margin-bottom: 20px; }
+.sjc-admin-table { table-layout: auto; }
+.sjc-admin-table th { white-space: nowrap; }
+.sjc-admin-table .sjc-admin-actions { min-width: 220px; white-space: nowrap; }
+.sjc-admin-table .sjc-admin-actions button { display: inline-flex !important; align-items: center; justify-content: center; min-height: 36px; margin: 2px; }
+
+@media (max-width: 1080px) {
+  .sjc-admin-page { padding-right: clamp(12px,3vw,24px); padding-left: clamp(12px,3vw,24px); }
+  .sjc-admin-page > .sjc-admin-table-card { max-width: 760px; }
+  .sjc-admin-table td.sjc-admin-actions { align-items: center; justify-content: center; min-width: 0; white-space: normal; }
+  .sjc-admin-table td.sjc-admin-actions::before { flex: 0 0 100%; width: 100%; text-align: center; }
+  .sjc-admin-table .sjc-admin-actions button { flex: 0 0 auto; }
+}
+@media (max-width: 560px) {
+  .sjc-admin-page > .sjc-year-filter-card { padding: 17px; }
+  .sjc-admin-table-card { padding: 14px; }
+  .sjc-admin-table tbody tr { padding: 9px 12px; }
+  .sjc-admin-table td.sjc-admin-actions { gap: 5px; }
+  .sjc-admin-table .sjc-admin-actions button { min-width: 70px; padding: 8px 9px; }
 }

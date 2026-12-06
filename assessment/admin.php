@@ -28,12 +28,11 @@ include("../header/admin_header.php");
     <title>Assessment Management</title>
     <link rel="stylesheet" href="../css/bootstrap.min.css">
     <style>
-        .assessment-admin { margin: 30px 30px 40px 230px; }
+        .assessment-admin { margin: 30px 30px 40px 300px; }
         .assessment-admin h2 { color: #283b68; margin-bottom: 10px; }
         .assessment-admin .table-wrap { overflow-x: auto; }
         .assessment-admin table { background: #fff; }
         .assessment-admin th { background: #eef2f7; }
-        @media (max-width: 767px) { .assessment-admin { margin: 24px 14px; } }
     </style>
 </head>
 <body>
@@ -56,13 +55,13 @@ include("../header/admin_header.php");
                 <?php if ($courses && mysqli_num_rows($courses) > 0) { ?>
                     <?php while ($course = mysqli_fetch_assoc($courses)) { ?>
                         <tr>
-                            <td><?php echo assessment_admin_h($course['academic_year']); ?></td>
-                            <td><?php echo assessment_admin_h($course['subject_name']); ?></td>
-                            <td><?php echo assessment_admin_h($course['year']); ?> / <?php echo assessment_admin_h($course['semester']); ?></td>
-                            <td><?php echo assessment_admin_h($course['department']); ?></td>
-                            <td><?php echo assessment_admin_h($course['section']); ?></td>
-                            <td><?php echo assessment_admin_h($course['faculty_name']); ?></td>
-                            <td><a class="btn btn-primary btn-sm" href="index.php?sid=<?php echo (int)$course['sid']; ?>">Open assessment sheet</a></td>
+                            <td data-label="Academic year"><?php echo assessment_admin_h($course['academic_year']); ?></td>
+                            <td data-label="Course"><?php echo assessment_admin_h($course['subject_name']); ?></td>
+                            <td data-label="Year / semester"><?php echo assessment_admin_h($course['year']); ?> / <?php echo assessment_admin_h($course['semester']); ?></td>
+                            <td data-label="Department"><?php echo assessment_admin_h($course['department']); ?></td>
+                            <td data-label="Section / branch"><?php echo assessment_admin_h($course['section']); ?></td>
+                            <td data-label="Faculty"><?php echo assessment_admin_h($course['faculty_name']); ?></td>
+                            <td data-label="Action"><a class="btn btn-primary btn-sm" href="index.php?sid=<?php echo (int)$course['sid']; ?>">Open assessment sheet</a></td>
                         </tr>
                     <?php } ?>
                 <?php } else { ?>

@@ -12,8 +12,9 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 ?>
 		<script src="../js/jquery.min.js"></script>
 		<link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/font-awesome/4.7.0/css/font-awesome.min.css">
-		<link rel="stylesheet" href="../header/sjc-theme.css">
-		<!-- <link rel="stylesheet" href="../header/sidebar.css"> -->
+		<link rel="stylesheet" href="../header/sidebar.css">
+		<link rel="stylesheet" href="../header/header.css">
+		<link rel="stylesheet" href="../header/sjc-theme.css?v=20261206-final">
 		<style type="text/css">
 			.header
 			{
@@ -51,10 +52,6 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 			}
 		</style>
 		<div>
-			<style scoped>
-		        @import "../header/sidebar.css";
-		        @import "../header/header.css";
-		    </style>
 
 		    <div class="header">
 			  	
@@ -78,7 +75,7 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 					<div class="custom-menu">
 						<button type="button" id="sidebarCollapse" class="btn btn-primary">
 				          <i class="fa fa-bars"></i>
-				          <span class="sr-only">Toggle Menu</span>
+			          <span class="sjc-menu-label">Menu</span>
 				        </button>
 			        </div>
 					<div class="p-4">
@@ -98,9 +95,19 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 	    	</nav>
 	    </div>
 	</div>
+    <div id="sjc-sidebar-backdrop" aria-hidden="true"></div>
 
     <script>
-      $('#sidebar').toggleClass('active');
+		const $sjcSidebar = $('#sidebar');
+		const $sjcBody = $('body');
+		const $sjcBackdrop = $('#sjc-sidebar-backdrop');
+		const sjcIsNarrow = () => window.matchMedia('(max-width: 800px)').matches;
+		const closeSjcSidebar = () => {
+		  $sjcSidebar.addClass('active');
+		  $sjcBody.removeClass('sjc-sidebar-open');
+		};
+		if (sjcIsNarrow()) closeSjcSidebar();
+		else $sjcSidebar.removeClass('active');
     	var fullHeight = function() {
 
 		$('.js-fullheight').css('height', $(window).height());
@@ -112,6 +119,11 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 	fullHeight();
 
 	$('#sidebarCollapse').on('click', function () {
-      $('#sidebar').toggleClass('active');
+      $sjcSidebar.toggleClass('active');
+      $sjcBody.toggleClass('sjc-sidebar-open', sjcIsNarrow() && !$sjcSidebar.hasClass('active'));
   });
+		$sjcBackdrop.on('click', closeSjcSidebar);
+		$('#sidebar a').on('click', function () {
+		  if (sjcIsNarrow()) closeSjcSidebar();
+		});
     </script>

@@ -118,7 +118,7 @@ th,td
 </head>
 <body>
 
-<div class="container">
+<main class="container sjc-coursefile-page">
   <section class="sjec-assessment-launch" aria-labelledby="assessment-launch-title">
     <div class="sjec-assessment-launch__copy">
       <h1 id="assessment-launch-title">Assessment workspace</h1>
@@ -137,12 +137,10 @@ th,td
   <div class="row">
     <div class="col-sm-12">
       <!-- <img src="download.png" style="margin-left: 350px; margin-top: 250px;"> -->
-      <div class="container" style="margin-top: 20px;">
+      <div class="container sjc-coursefile-status-wrap">
         <div class="row">
           <div class="col-sm-6">
-            <table class="table table-striped" id="myTable" style="width: 500px;" align="center">
-              <col width="100px"> 
-              <col width="30px">
+            <table class="table table-striped" id="myTable">
               <!-- <col width="80px"> -->
               <!-- <col width="20px"> -->
               <tr>
@@ -255,7 +253,7 @@ th,td
       </div>
     </div>
   </div>
-</div>
+</main>
    
 </body>
 </html> 

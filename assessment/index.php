@@ -43,6 +43,16 @@ $categories = array(
     'semester_end_exam' => 'Semester End Exam',
     'course_end_survey' => 'Course End Survey'
 );
+$templateDownloads = array(
+    'co_po_pso' => array(
+        'file' => 'CO-PO_MappingMatrix.xlsx',
+        'label' => 'Download CO-PO / PSO mapping template'
+    ),
+    'course_end_survey' => array(
+        'file' => 'IndirectAttainment.xlsx',
+        'label' => 'Download indirect attainment template'
+    )
+);
 $allowedExtensions = array('pdf', 'xls', 'xlsx', 'xlsm');
 $maxFileSize = 20 * 1024 * 1024;
 $message = '';
@@ -104,6 +114,27 @@ if (isset($_GET['download'])) {
     header('Content-Disposition: attachment; filename="' . $fallbackName . '"; filename*=UTF-8\'\'' . rawurlencode($originalName));
     header('X-Content-Type-Options: nosniff');
     readfile($storedPath);
+    exit;
+}
+
+if (isset($_GET['template'])) {
+    $templateKey = isset($templateDownloads[$_GET['template']]) ? $_GET['template'] : '';
+    if ($templateKey === '') {
+        http_response_code(404);
+        exit('Assessment template not found.');
+    }
+
+    $templatePath = __DIR__ . DIRECTORY_SEPARATOR . 'templates' . DIRECTORY_SEPARATOR . $templateDownloads[$templateKey]['file'];
+    if (!is_file($templatePath)) {
+        http_response_code(404);
+        exit('Assessment template not found.');
+    }
+
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    header('Content-Length: ' . filesize($templatePath));
+    header('Content-Disposition: attachment; filename="' . $templateDownloads[$templateKey]['file'] . '"');
+    header('X-Content-Type-Options: nosniff');
+    readfile($templatePath);
     exit;
 }
 
@@ -221,6 +252,7 @@ if ($userType === 'admin') {
         .assessment-files { margin: 14px 0 0; padding-left: 20px; }
         .assessment-files li { margin: 6px 0; overflow-wrap: anywhere; }
         .assessment-hint { color: #536273; }
+        .assessment-template-download { display: flex; justify-content: flex-end; margin-top: 12px; }
     </style>
 </head>
 <body>
@@ -251,6 +283,12 @@ if ($userType === 'admin') {
                     <input id="assessment_file_<?php echo assessment_h($categoryKey); ?>" type="file" name="assessment_file" accept=".pdf,.xls,.xlsx,.xlsm" required>
                 </label>
             </form>
+
+            <?php if (isset($templateDownloads[$categoryKey])) { ?>
+                <div class="assessment-template-download">
+                    <a class="btn btn-default btn-sm" href="index.php?template=<?php echo rawurlencode($categoryKey); ?>"><?php echo assessment_h($templateDownloads[$categoryKey]['label']); ?></a>
+                </div>
+            <?php } ?>
 
             <?php if (count($filesByCategory[$categoryKey]) > 0) { ?>
                 <ul class="assessment-files">
