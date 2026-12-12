@@ -107,3 +107,31 @@ CREATE TABLE IF NOT EXISTS assessment_results (
     PRIMARY KEY (run_id, outcome_id, measure),
     CONSTRAINT fk_assessment_result_outcome FOREIGN KEY (run_id, outcome_id) REFERENCES assessment_outcomes (run_id, id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Draft component uploads are private staging files. Their parsed values are
+-- written to the normal assessment tables only after all required inputs pass
+-- validation and the run is calculated.
+CREATE TABLE IF NOT EXISTS assessment_run_files (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    run_id BIGINT UNSIGNED NOT NULL,
+    component_code VARCHAR(32) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(80) NOT NULL,
+    sha256 CHAR(64) NOT NULL,
+    file_size BIGINT UNSIGNED NOT NULL,
+    uploaded_by INT NOT NULL,
+    uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY run_component (run_id, component_code),
+    CONSTRAINT fk_run_files_run FOREIGN KEY (run_id) REFERENCES assessment_runs (id) ON DELETE CASCADE,
+    CONSTRAINT fk_run_files_uploader FOREIGN KEY (uploaded_by) REFERENCES users (userid) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS assessment_run_state (
+    run_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('draft', 'complete') NOT NULL DEFAULT 'draft',
+    course_code VARCHAR(32) NOT NULL DEFAULT '',
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (run_id),
+    CONSTRAINT fk_run_state_run FOREIGN KEY (run_id) REFERENCES assessment_runs (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

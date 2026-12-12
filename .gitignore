@@ -1,1 +1,3 @@
 PHPMailer/mail_credentials.php
+# Installed from composer.lock
+/vendor/

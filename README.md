@@ -1,85 +1,63 @@
 # SJEC Course File Automation
 
-A PHP and MySQL application for faculty course files and course assessment reporting at St Joseph Engineering College, Mangaluru.
+PHP and MySQL application for St Joseph Engineering College course files and course assessment reporting.
 
-## Main assessment workflow
+## Run locally
 
-The assessment workspace follows the five stages used in the project brief:
+1. Start **MySQL Database** in XAMPP. The application connects to the existing `courseplan` database through `db.php` (default host `127.0.0.1`, port `3306`, user `root`, blank password). Set `COURSEPLAN_DB_*` environment variables if your local setup differs.
+2. From the repository root, install the locked PHP spreadsheet dependency:
 
-1. **Input Excel** — download the blank SJEC workbook template, use the synthetic demo workbook to learn the flow, or upload the recognized SJEC DBMS multi-tab workbook.
-2. **Database** — each accepted upload creates a new assessment run. Student membership, outcomes, assessment items, marks, mappings, survey ratings/counts, and results are stored in MySQL. The original uploaded workbook is not retained.
-3. **Calculation** — input values are validated before a database transaction. The calculation engine applies the stated thresholds and produces attainment values.
-4. **CO / PO / PSO mapping** — results show direct and indirect CO attainment and weighted PO/PSO attainment. Mapping weights must be 1–3.
-5. **Final report** — download the run as an Excel workbook or PDF. Reports contain aggregate outcome results and item checks, not student names or individual marks.
+   ```sh
+   composer install
+   ```
 
-From a faculty account, open an assigned course and choose **Open assessment workflow**. Admins can open **Course Assessment Sheet**, select a course, and follow the same workflow. Course document uploads remain available under **Course documents**.
-
-## Supported input workbook
-
-This version does not infer the meaning of arbitrary Excel layouts. It accepts the SJEC template (`Students`, `Items`, `Marks`, `Mappings`, and `Survey`) and has an explicit adapter for the DBMS workbook family. The upload accepts one `.xlsx` file (up to 20 MB); selecting it submits it automatically. The importer checks required fields, duplicate entries, valid student/item references, marks within the maximum, survey ratings from 1–5, mapping weights, and (for the DBMS workbook) the calculated totals against its summary.
-
-The original DBMS workbook is recognized, but validation found misformatted CO mapping cells and several marks beyond their question maximum. The importer reports worksheet cells and refuses to save the workbook until those source values are corrected. It also requires the selected course and academic year to match the workbook (which says 2024–25); it must not be loaded into a 2026–27 course instance. A workbook with a different layout needs a one-time import mapping/adapter; accepting any workbook without that mapping would risk storing incorrect student marks or producing misleading results.
-
-## Calculation rules and review items
-
-- A student meets an item threshold at 60% of its maximum marks.
-- The percentage of students meeting the threshold maps to levels 0 for `<50%`, 1 for `50–<60%`, 2 for `60–<70%`, and 3 for `70%+`.
-- Summative item attainment is weighted by each item's maximum marks, matching the source workbook formula.
-- Formative CO attainment also uses maximum-marks weighting in this prototype; the source did not show a definitive formative aggregation formula.
-- Direct CO attainment currently follows the visible source formula: 50% formative + 50% summative. The workbook note separately says 20% + 80%; this contradiction must be resolved with the HOD before official results are used.
-- Indirect CO attainment uses the percentage of survey ratings at least 3, converted through the same attainment bands.
-- PO/PSO direct and indirect results are weighted averages of mapped COs.
-
-These calculation rules are visible on the workflow results page. Treat the current calculation engine as a reviewable project implementation, not as institution-approved policy until the HOD signs off on the conflicting weights and formative rule.
-
-## Local run
-
-1. Start **MySQL Database** in XAMPP and confirm it shows **Running**.
-2. Start the PHP server from the project root, or serve the repository through Apache. With XAMPP's PHP binary, run:
+3. Start the PHP development server:
 
    ```sh
    /Applications/XAMPP/xamppfiles/bin/php -S 127.0.0.1:8000
    ```
 
-3. Open `http://127.0.0.1:8000/` and sign in with an existing local account.
-4. Open an assigned course, then select **Open assessment workflow**.
+4. Open `http://127.0.0.1:8000/`, sign in with an existing account, open the assigned course and choose **Open assessment workflow**.
 
-Database connection settings are in `db.php`. The application uses the existing `courseplan` database; the assessment tables are created from `assessment/migration_workflow.sql` when the workflow is opened. Back up the database before importing real records.
+The assessment tables are created by `assessment/migration_workflow.sql` when the workspace opens. Existing course tables are not replaced. Back up the database before using real student records.
 
-## Database today and recommended target
+Draft workbooks are stored outside the public web root. For a persistent deployment, set `SJEC_ASSESSMENT_STORAGE` to a private writable directory on persistent storage; the local default uses the operating system temporary directory.
 
-The current assessment feature has ten tables: `assessment_runs`, `assessment_students`, `assessment_run_students`, `assessment_outcomes`, `assessment_items`, `assessment_marks`, `assessment_mappings`, `assessment_survey_ratings`, `assessment_survey_aggregates`, and `assessment_results`. The legacy app supplies faculty accounts and course assignments from `users` and `subjects`.
+## AIML component workflow
 
-For a cleaner long-term design, use these 11 core entities:
+Start a new assessment run for a course offering, then upload these validated Excel components. The application accepts `.xls` and `.xlsx` files up to 20 MB each. Selecting or dropping a file uploads it immediately; a file can be replaced while the run is still a draft.
 
-1. **User** — faculty, HOD, and administrator accounts with roles.
-2. **Department** — department ownership and labels.
-3. **AcademicYear** — year, such as 2026–2027.
-4. **CourseOffering** — course code/name plus academic year, semester, section, department, and assigned faculty. This represents the course instance taught in a term.
-5. **Student** — a student identity and USN.
-6. **Enrollment** — students registered in a course offering.
-7. **AssessmentItem** — IA, assignment, lab, exam item, or course-end survey prompt, with type, maximum/range, and linked CO where applicable.
-8. **StudentAssessment** — one student's score or survey response for an assessment item.
-9. **Outcome** — CO, PO, or PSO code and description.
-10. **OutcomeMapping** — weighted CO-to-PO/PSO links for a course offering.
-11. **AttainmentResult** — computed item/CO/PO/PSO result, calculation version, and review status.
+| Workspace input | Component/category | Type |
+| --- | --- | --- |
+| IA 1 | IA1 | Formative |
+| IA 2 | IA2 | Formative |
+| Assignment | AGMT | Formative |
+| Other assessment | OAA | Formative |
+| Summative assessment / SEE | SEE | Summative |
+| Course-end survey | SURVEY | Indirect attainment |
+| CO–PO / PSO mapping | MAPPING | Mapping |
 
-The old `subjects` table already combines course catalogue data with its academic offering; split that only as part of a planned migration. Keep `AssessmentRun` as an audit/import batch (a useful operational table), not as a duplicate of course offerings. The current model also has separate student enrollment and survey tables; these can be represented by `Enrollment` and `StudentAssessment` in the target design. Do not remove old tables until migration and report checks are complete.
+Assessment workbooks need an `OBE_ANALYSIS` sheet with question labels in row 7, CO mapping in row 9, maximum marks in row 10, student USNs in column A, and student marks starting at row 11. The importer retains attempted numeric marks, including zero; blank and dash cells are treated as unattempted. A question mapped to multiple COs contributes its marks and maximum to each mapped CO.
 
-## Recommended implementation sequence
+The current confirmed direct attainment rules are: each question's threshold is 60% of its maximum; the percentage of attempted students reaching that threshold maps to levels 0 (`<50%`), 1 (`50–<60%`), 2 (`60–<70%`), or 3 (`70%+`); question attainment is weighted by question maximum to calculate CO attainment; formative and summative CO attainment are combined 50/50. Mapping weights must be whole values 1–3.
 
-1. Confirm the direct CO weighting conflict and formative aggregation rule with the HOD.
-2. Correct the specific mapping/mark validation errors reported by the legacy workbook adapter, then confirm a matching Database Management System course offering for academic year 2024–25 exists before importing it.
-3. Agree on the 11 core entities, identifiers, unique rules, and delete/update behavior; document an ER diagram and migration from `users`/`subjects`.
-4. Create migration scripts and backups; import a synthetic workbook first, then a small anonymized sample.
-5. Add an import preview with row counts and validation errors before final save; keep each import transactional and preserve prior runs.
-6. Cross-check computed outputs against approved Excel examples, then add HOD review/approval and audit history.
-7. Deploy only after access controls, HTTPS, secure secrets, backups, upload limits, and privacy retention are configured.
+Files must identify the same course code, and an assessment course title must match the selected course. The finalization step refuses incomplete or inconsistent runs, including marks above a question's maximum, duplicate student/item marks, empty attempted-question columns, missing CO attainment, absent survey data, and unmapped COs. Draft previews are not downloadable as final reports. Complete runs produce Excel and PDF reports with aggregate CO and PO/PSO results, item-level checks, and mapping details; individual student marks and names are not included in those reports.
 
-## Important security and deployment note
+## Current uploaded AIML data and outstanding inputs
 
-This repository began as an existing course-file system and contains legacy modules. Do not expose a local/demo deployment publicly. Before real deployment, review every legacy route and upload handler, enforce role-based access for each course and report, move database credentials outside source control, use HTTPS, and establish student-data access/retention rules. Use synthetic data for demonstrations until those controls and the HOD-approved formulas are in place.
+The provided `IA1.xls`, `IA2.xls`, `AGMT.xls`, and `OAA.xls` contain course code `22AIM54` (Theory of Computation). IA2, AGMT, and OAA parse successfully. IA1 is intentionally rejected because its marks exceed the listed maxima: row 19 question `3-2a` has 6/4; row 46 question `1-5` has 8/2; row 46 question `2-1a` has 8/4. Correct those source cells with the course owner before uploading IA1; the importer does not clamp or silently discard those marks.
 
-## Technology and project status
+A matching 22AIM54 summative/SEE workbook, AIML course-end survey, and AIML CO–PO/PSO mapping workbook were not among the validated inputs. The separate 22CSE54 CSE workbooks are not substituted for AIML. Until the three matching AIML inputs and corrected IA1 are supplied, the application keeps the run in draft and does not claim final direct/indirect/PO/PSO results.
 
-PHP, MySQL, HTML, CSS, and JavaScript. This is an in-development college project. Preserve the source project's license and attribution obligations when distributing the adapted repository.
+The indirect attainment rule must be checked against the AIML survey format and the HOD's approved computation before official use. This implementation currently counts survey ratings of 3 or above and applies the same four attainment bands; the survey file adapter accepts either student-level `Survey` rows (`USN`, `CO`, `Rating`) or a `Sheet1` CO-by-rating count table.
+
+## Implementation notes
+
+- `assessment/lib/ComponentWorkbook.php` parses the component workbooks and validates course, CO, mark, survey, and mapping data.
+- `assessment/lib/Calculator.php` contains the attainment calculations.
+- `assessment/lib/ComponentWorkflow.php` defines required upload slots and keeps staged workbooks outside the public web root.
+- `assessment/migration_workflow.sql` creates the structured assessment tables while retaining each import run.
+- `assessment/workflow.php` provides the faculty/admin upload, draft, validation, calculation, and preview flow.
+- `assessment/report.php` creates final Excel and PDF outputs and blocks draft downloads.
+
+The project is a prototype, not a production deployment. Before real college deployment, configure secrets outside source control, use HTTPS, review every legacy access route, establish role-based access and audit policies, and agree on student-data retention and backups. Preserve the upstream project's license and attribution when distributing this adaptation.

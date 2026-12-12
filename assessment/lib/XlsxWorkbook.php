@@ -1,6 +1,6 @@
 <?php
 
-/** Minimal, dependency-free reader/writer for the assessment workbook format. */
+/** Excel reader (PhpSpreadsheet) and report writer for the assessment workflow. */
 final class AssessmentXlsxWorkbook
 {
     const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -9,83 +9,47 @@ final class AssessmentXlsxWorkbook
 
     public static function read($path, $rejectFormulas = true)
     {
-        if (!class_exists('ZipArchive') || !class_exists('DOMDocument')) {
-            throw new RuntimeException('This server needs PHP ZipArchive and DOM extensions to read Excel files.');
-        }
-        $zip = new ZipArchive();
-        if ($zip->open($path) !== true) throw new RuntimeException('The uploaded file is not a readable XLSX workbook.');
-        if ($zip->numFiles > 100) { $zip->close(); throw new RuntimeException('The workbook contains too many internal files.'); }
-        $uncompressedBytes = 0;
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $entry = $zip->statIndex($i);
-            $uncompressedBytes += isset($entry['size']) ? (int)$entry['size'] : 0;
-            if ($uncompressedBytes > 100 * 1024 * 1024) { $zip->close(); throw new RuntimeException('The uncompressed workbook is too large.'); }
-        }
+        if (!is_file($path) || !is_readable($path)) throw new RuntimeException('The Excel file could not be read.');
+        $autoload = dirname(__DIR__, 2) . '/vendor/autoload.php';
+        if (!is_file($autoload)) throw new RuntimeException('Excel support is not installed. Run Composer install in the project folder.');
+        require_once $autoload;
+
         try {
-            $workbook = self::loadXml($zip, 'xl/workbook.xml');
-            $relationships = self::loadXml($zip, 'xl/_rels/workbook.xml.rels');
-            $relationshipTargets = array();
-            foreach ($relationships->getElementsByTagNameNS(self::PKG_REL_NS, 'Relationship') as $relation) {
-                $relationshipTargets[$relation->getAttribute('Id')] = $relation->getAttribute('Target');
-            }
-            $sharedStrings = array();
-            $sharedXml = $zip->getFromName('xl/sharedStrings.xml');
-            if ($sharedXml !== false) {
-                $sharedDocument = self::parseXml($sharedXml);
-                foreach ($sharedDocument->getElementsByTagNameNS(self::MAIN_NS, 'si') as $item) {
-                    $text = '';
-                    foreach ($item->getElementsByTagNameNS(self::MAIN_NS, 't') as $part) $text .= $part->textContent;
-                    $sharedStrings[] = $text;
-                }
-            }
+            $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($path);
+            $reader->setReadDataOnly(true);
+            $reader->setReadEmptyCells(false);
+            $book = $reader->load($path);
+            if ($book->getSheetCount() > 30) throw new RuntimeException('The workbook has too many worksheets.');
             $sheets = array();
-            $sheetNodes = $workbook->getElementsByTagNameNS(self::MAIN_NS, 'sheet');
-            foreach ($sheetNodes as $sheetNode) {
-                $name = $sheetNode->getAttribute('name');
-                $relationId = $sheetNode->getAttributeNS(self::REL_NS, 'id');
-                if (!isset($relationshipTargets[$relationId])) throw new RuntimeException('The workbook has an invalid sheet reference.');
-                $target = $relationshipTargets[$relationId];
-                $member = isset($target[0]) && $target[0] === '/' ? ltrim($target, '/') : 'xl/' . ltrim($target, '/');
-                $sheetDocument = self::loadXml($zip, $member);
-                if ($rejectFormulas) {
-                    foreach ($sheetDocument->getElementsByTagNameNS(self::MAIN_NS, 'f') as $formula) {
+            $cellCount = 0;
+            foreach ($book->getWorksheetIterator() as $sheet) {
+                $rows = array();
+                foreach ($sheet->getCellCollection()->getCoordinates() as $coordinate) {
+                    $cell = $sheet->getCell($coordinate);
+                    if ($rejectFormulas && $cell->isFormula()) {
                         throw new RuntimeException('The input template contains a formula. Paste calculated values into the template, then upload it again.');
                     }
-                }
-                $rows = array();
-                foreach ($sheetDocument->getElementsByTagNameNS(self::MAIN_NS, 'row') as $rowNode) {
-                    $rowNumber = (int)$rowNode->getAttribute('r');
-                    $row = array();
-                    foreach ($rowNode->getElementsByTagNameNS(self::MAIN_NS, 'c') as $cell) {
-                        $reference = $cell->getAttribute('r');
-                        $column = self::columnIndex($reference);
-                        $type = $cell->getAttribute('t');
-                        $value = '';
-                        if ($type === 'inlineStr') {
-                            foreach ($cell->getElementsByTagNameNS(self::MAIN_NS, 't') as $part) $value .= $part->textContent;
-                        } else {
-                            $valueNode = $cell->getElementsByTagNameNS(self::MAIN_NS, 'v')->item(0);
-                            if ($valueNode) {
-                                $value = $valueNode->textContent;
-                                if ($type === 's') {
-                                    $index = (int)$value;
-                                    if (!array_key_exists($index, $sharedStrings)) throw new RuntimeException('The workbook contains an invalid shared text reference.');
-                                    $value = $sharedStrings[$index];
-                                }
-                            }
-                        }
-                        $row[$column] = trim((string)$value);
+                    $column = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString(preg_replace('/[0-9]+/', '', $coordinate));
+                    $rowNumber = (int)preg_replace('/[^0-9]/', '', $coordinate);
+                    $value = $cell->isFormula() ? $cell->getOldCalculatedValue() : $cell->getValue();
+                    if ($value === null && $cell->isFormula()) {
+                        try { $value = $cell->getCalculatedValue(); } catch (Throwable $ignored) { $value = ''; }
                     }
-                    if ($row) {
-                        ksort($row);
-                        $rows[$rowNumber] = $row;
-                    }
+                    if ($value instanceof \DateTimeInterface) $value = $value->format('Y-m-d');
+                    $rows[$rowNumber][$column] = trim((string)$value);
+                    if (++$cellCount > 300000) throw new RuntimeException('The workbook contains too many populated cells.');
                 }
-                $sheets[$name] = $rows;
+                foreach ($rows as &$row) ksort($row);
+                unset($row);
+                ksort($rows);
+                $sheets[$sheet->getTitle()] = $rows;
             }
+            $book->disconnectWorksheets();
             return $sheets;
-        } finally {
-            $zip->close();
+        } catch (RuntimeException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            throw new RuntimeException('The Excel workbook could not be opened. Save a valid .xls or .xlsx file and try again.');
         }
     }
 

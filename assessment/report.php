@@ -17,6 +17,11 @@ if (!$allowed) { http_response_code(403); exit('You do not have access to this c
 $runQuery = $db->prepare('SELECT r.id, r.source_name, r.created_at, s.academic_year, s.subject_name, s.year, s.semester, s.department, s.branch, s.section FROM assessment_runs r JOIN subjects s ON s.sid = r.sid WHERE r.id = ? AND r.sid = ?');
 $runQuery->bind_param('ii', $runId, $sid); $runQuery->execute(); $run = $runQuery->get_result()->fetch_assoc(); $runQuery->close();
 if (!$run) { http_response_code(404); exit('Assessment run not found.'); }
+$stateQuery = $db->prepare("SELECT status FROM assessment_run_state WHERE run_id = ?");
+if ($stateQuery) {
+    $stateQuery->bind_param('i', $runId); $stateQuery->execute(); $state = $stateQuery->get_result()->fetch_assoc(); $stateQuery->close();
+    if ($state && $state['status'] !== 'complete') { http_response_code(409); exit('This is an incomplete assessment draft. Upload and validate all required files before downloading a final report.'); }
+}
 $results = array(); $resultQuery = $db->prepare('SELECT o.code, o.kind, r.measure, r.attainment, r.coverage FROM assessment_results r JOIN assessment_outcomes o ON o.id = r.outcome_id WHERE r.run_id = ? ORDER BY o.kind, o.code, r.measure');
 $resultQuery->bind_param('i', $runId); $resultQuery->execute(); $resultRows = $resultQuery->get_result();
 while ($row = $resultRows->fetch_assoc()) $results[$row['kind']][$row['code']][$row['measure']] = $row;

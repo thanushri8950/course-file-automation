@@ -25,3 +25,4 @@
 .workflow-start-card h3 { margin: 0 0 8px; color: #1e4938; }
 @media (max-width: 850px) { .workflow-import { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .assessment-workflow { padding: 0 12px; } .workflow-heading,.workflow-panel { padding: 18px; } .assessment-workflow h1 { font-size: 26px; } }
+.component-upload-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:16px;margin:20px 0}.component-upload-card{min-width:0;padding:18px;border:1px solid #d8e6df;border-radius:12px;background:#fff}.component-upload-card h3{margin:0 0 8px;color:#173d2d;font-size:17px}.component-upload-card p{min-height:38px;margin:0 0 8px;color:#4f6259}.component-upload-card small{display:block;margin-bottom:8px;color:#69796f}.component-upload-card .sjc-dropzone{min-height:82px}.workflow-finalize{margin:18px 0}.workflow-component-preview{padding:12px 16px;border-left:4px solid #d99517;background:#fff9e9}

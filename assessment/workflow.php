@@ -5,6 +5,7 @@ require_once __DIR__ . '/lib/schema.php';
 require_once __DIR__ . '/lib/InputWorkbook.php';
 require_once __DIR__ . '/lib/LegacyDbmsWorkbook.php';
 require_once __DIR__ . '/lib/Calculator.php';
+require_once __DIR__ . '/lib/ComponentWorkflow.php';
 
 if (!isset($_SESSION['userid']) || !in_array(isset($_SESSION['usertype']) ? $_SESSION['usertype'] : '', array('admin', 'faculty'), true)) {
     header('Location:../login/index_login.php'); exit;
@@ -42,7 +43,7 @@ function workflow_normalize_academic_year($value)
 
 function workflow_validate_legacy_source(array $data, array $course, array $calculated)
 {
-    if (empty($data['source_format'])) return;
+    if (!isset($data['source_format']) || $data['source_format'] !== 'SJEC DBMS workbook') return;
     $courseName = strtolower((string)$course['subject_name']);
     $sourceName = strtolower((string)$data['source_course_title']);
     $looksLikeDatabaseCourse = (strpos($courseName, 'database') !== false || strpos($courseName, 'dbms') !== false)
@@ -75,17 +76,48 @@ function workflow_validate_legacy_source(array $data, array $course, array $calc
     }
 }
 
-function persist_assessment_run(mysqli $db, array $data, array $calculated, $sid, $userId, $sourceName)
+function workflow_validate_course_bundle(array $data, array $course)
+{
+    if (empty($data['source_course_title'])) return;
+    $normalize = function ($value) {
+        $value = strtolower((string)$value);
+        $value = preg_replace('/\b(22[a-z]{2,}\d{2,})\b/i', '', $value);
+        return trim(preg_replace('/[^a-z0-9]+/i', '', $value));
+    };
+    $source = $normalize($data['source_course_title']);
+    $assigned = $normalize($course['subject_name']);
+    if ($source !== '' && $assigned !== '' && strpos($source, $assigned) === false && strpos($assigned, $source) === false) {
+        throw new RuntimeException('This workbook is for "' . workflow_h($data['source_course_title']) . '", not the selected course "' . workflow_h($course['subject_name']) . '". Open the matching course before uploading.');
+    }
+}
+
+function persist_assessment_run(mysqli $db, array $data, array $calculated, $sid, $userId, $sourceName, $existingRunId = 0)
 {
     $sid = (int)$sid; $userId = (int)$userId;
-    $sourceName = substr(basename(str_replace('\\', '/', $sourceName)), 0, 255);
+    $sourceName = substr((string)$sourceName, 0, 255);
     $db->begin_transaction();
     try {
-        $run = $db->prepare('INSERT INTO assessment_runs (sid, source_name, created_by) VALUES (?, ?, ?)');
-        if (!$run) throw new RuntimeException('Could not prepare the assessment run.');
-        $run->bind_param('isi', $sid, $sourceName, $userId);
-        if (!$run->execute()) throw new RuntimeException('Could not save the assessment run.');
-        $runId = (int)$run->insert_id; $run->close();
+        $runId = (int)$existingRunId;
+        if ($runId > 0) {
+            $state = $db->prepare("SELECT r.sid, st.status FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ? FOR UPDATE");
+            if (!$state) throw new RuntimeException('Could not verify the assessment draft.');
+            $state->bind_param('i', $runId); $state->execute(); $savedState = $state->get_result()->fetch_assoc(); $state->close();
+            if (!$savedState || (int)$savedState['sid'] !== $sid || $savedState['status'] !== 'draft') throw new RuntimeException('This assessment draft is unavailable or has already been finalized.');
+            $clear = $db->prepare('DELETE FROM assessment_outcomes WHERE run_id = ?');
+            $clear->bind_param('i', $runId); if (!$clear->execute()) throw new RuntimeException('Could not replace the draft calculation.'); $clear->close();
+            $clearStudents = $db->prepare('DELETE FROM assessment_run_students WHERE run_id = ?');
+            $clearStudents->bind_param('i', $runId); if (!$clearStudents->execute()) throw new RuntimeException('Could not replace draft student links.'); $clearStudents->close();
+            $updateRun = $db->prepare('UPDATE assessment_runs SET source_name = ? WHERE id = ? AND sid = ?');
+            $updateRun->bind_param('sii', $sourceName, $runId, $sid);
+            if (!$updateRun->execute()) throw new RuntimeException('Could not update the assessment run.');
+            $updateRun->close();
+        } else {
+            $run = $db->prepare('INSERT INTO assessment_runs (sid, source_name, created_by) VALUES (?, ?, ?)');
+            if (!$run) throw new RuntimeException('Could not prepare the assessment run.');
+            $run->bind_param('isi', $sid, $sourceName, $userId);
+            if (!$run->execute()) throw new RuntimeException('Could not save the assessment run.');
+            $runId = (int)$run->insert_id; $run->close();
+        }
 
         $studentUpsert = $db->prepare('INSERT INTO assessment_students (student_usn, student_name) VALUES (?, ?) ON DUPLICATE KEY UPDATE student_name = VALUES(student_name)');
         $studentFind = $db->prepare('SELECT id FROM assessment_students WHERE student_usn = ?');
@@ -182,7 +214,12 @@ function persist_assessment_run(mysqli $db, array $data, array $calculated, $sid
             }
         }
         $resultInsert->close();
-        $db->commit();
+        $stateUpdate = $db->prepare("INSERT INTO assessment_run_state (run_id, status, course_code) VALUES (?, 'complete', ?) ON DUPLICATE KEY UPDATE status = 'complete', course_code = VALUES(course_code)");
+        $courseCode = isset($data['source_course_code']) ? (string)$data['source_course_code'] : '';
+        $stateUpdate->bind_param('is', $runId, $courseCode);
+        if (!$stateUpdate->execute()) throw new RuntimeException('Could not finalize the assessment run.');
+        $stateUpdate->close();
+        if (!$db->commit()) throw new RuntimeException('The assessment results could not be committed to the database.');
         return $runId;
     } catch (Throwable $exception) {
         $db->rollback();
@@ -190,11 +227,142 @@ function persist_assessment_run(mysqli $db, array $data, array $calculated, $sid
     }
 }
 
+function workflow_create_draft(mysqli $db, $sid, $userId)
+{
+    $sourceName = 'Assessment file collection';
+    $insert = $db->prepare('INSERT INTO assessment_runs (sid, source_name, created_by) VALUES (?, ?, ?)');
+    $sid = (int)$sid; $userId = (int)$userId;
+    $insert->bind_param('isi', $sid, $sourceName, $userId);
+    if (!$insert->execute()) throw new RuntimeException('Could not start an assessment run.');
+    $runId = (int)$insert->insert_id; $insert->close();
+    $state = $db->prepare("INSERT INTO assessment_run_state (run_id, status, course_code) VALUES (?, 'draft', '')");
+    $state->bind_param('i', $runId);
+    if (!$state->execute()) {
+        $state->close();
+        $delete = $db->prepare('DELETE FROM assessment_runs WHERE id = ?'); $delete->bind_param('i', $runId); $delete->execute(); $delete->close();
+        throw new RuntimeException('Could not start an assessment run.');
+    }
+    $state->close();
+    return $runId;
+}
+
+function workflow_assert_final_bundle(array $data, array $calculated)
+{
+    foreach ($calculated['items'] as $code => $item) {
+        if ((int)$item['marks_count'] === 0) throw new RuntimeException($code . ' has no attempted marks. Add at least one numeric mark (zero is valid) or correct the workbook column before finalizing.');
+    }
+    foreach (isset($data['required_co_codes']) ? $data['required_co_codes'] : $data['co_codes'] as $co) {
+        if (!isset($calculated['cos'][$co])) throw new RuntimeException('No marks were found for ' . $co . '.');
+        foreach (array('formative', 'summative', 'direct', 'indirect') as $measure) {
+            if ($calculated['cos'][$co][$measure] === null) throw new RuntimeException($co . ' is missing required ' . $measure . ' data. Check its assessment and survey files.');
+        }
+        $mapped = false;
+        foreach ($data['mappings'] as $mapping) if ($mapping['co'] === $co) { $mapped = true; break; }
+        if (!$mapped) throw new RuntimeException($co . ' has no PO/PSO mapping. Add its mapping before finalizing.');
+    }
+    if (!$calculated['program_outcomes']) throw new RuntimeException('No PO/PSO results could be calculated from the mapping matrix.');
+    foreach ($calculated['program_outcomes'] as $code => $result) {
+        if ($result['direct'] === null || $result['indirect'] === null) throw new RuntimeException($code . ' is missing direct or indirect mapped CO results.');
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $token = isset($_POST['csrf_token']) ? $_POST['csrf_token'] : '';
-    $upload = isset($_FILES['input_workbook']) ? $_FILES['input_workbook'] : null;
     try {
         if (!hash_equals($_SESSION['assessment_workflow_csrf'], $token)) throw new RuntimeException('The form expired. Refresh and try again.');
+        $action = isset($_POST['workflow_action']) ? $_POST['workflow_action'] : '';
+        if ($action === 'start_component_run') {
+            $runId = workflow_create_draft($db, $sid, $userId);
+            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId); exit;
+        }
+        if ($action === 'upload_component') {
+            $definitions = assessment_component_definitions();
+            $slot = isset($_POST['component_code']) ? $_POST['component_code'] : '';
+            if (!isset($definitions[$slot])) throw new RuntimeException('Choose a valid assessment component.');
+            $runId = isset($_POST['run_id']) ? (int)$_POST['run_id'] : 0;
+            if ($runId <= 0) throw new RuntimeException('Start an assessment run before uploading a component.');
+            $statusCheck = $db->prepare("SELECT r.sid, st.status FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ?");
+            $statusCheck->bind_param('i', $runId); $statusCheck->execute(); $draft = $statusCheck->get_result()->fetch_assoc(); $statusCheck->close();
+            if (!$draft || (int)$draft['sid'] !== (int)$sid || $draft['status'] !== 'draft') throw new RuntimeException('This assessment run is unavailable or finalized. Start a new run to make changes.');
+            $upload = isset($_FILES['component_file']) ? $_FILES['component_file'] : null;
+            if (!$upload || $upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($upload['tmp_name'])) throw new RuntimeException('Choose a valid Excel file for ' . $definitions[$slot]['label'] . '.');
+            if ($upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) throw new RuntimeException('Each workbook must be smaller than 20 MB.');
+            $extension = strtolower(pathinfo(basename(str_replace('\\', '/', $upload['name'])), PATHINFO_EXTENSION));
+            if (!in_array($extension, array('xls', 'xlsx'), true)) throw new RuntimeException('Choose an .xls or .xlsx workbook.');
+            $candidatePart = assessment_parse_component($upload['tmp_name'], $slot);
+            $currentFiles = assessment_component_status($db, $runId);
+            $candidateParts = array();
+            foreach ($currentFiles as $oldCode => $oldFile) {
+                $oldSlot = strtolower($oldCode);
+                if ($oldSlot === $slot) continue;
+                $candidateParts[$oldSlot] = assessment_parse_staged_component($oldFile, $oldSlot);
+            }
+            $candidateParts[$slot] = $candidatePart;
+            $candidateData = AssessmentComponentWorkbook::combine($candidateParts);
+            workflow_validate_course_bundle($candidateData, $course);
+            $detectedCourseCode = (string)$candidateData['source_course_code'];
+            $directory = assessment_component_directory();
+            if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) throw new RuntimeException('The private assessment upload folder is not writable.');
+            $storedName = bin2hex(random_bytes(16)) . '.' . $extension;
+            $storedPath = assessment_component_filename($storedName);
+            if (!move_uploaded_file($upload['tmp_name'], $storedPath)) throw new RuntimeException('The workbook could not be saved securely. Check the assessment upload folder permissions.');
+            @chmod($storedPath, 0600);
+            try {
+                $originalName = substr(basename(str_replace('\\', '/', $upload['name'])), 0, 255);
+                $sha256 = hash_file('sha256', $storedPath);
+                $fileSize = (int)filesize($storedPath);
+                $db->begin_transaction();
+                $upsert = $db->prepare('INSERT INTO assessment_run_files (run_id, component_code, original_name, stored_name, sha256, file_size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE original_name = VALUES(original_name), stored_name = VALUES(stored_name), sha256 = VALUES(sha256), file_size = VALUES(file_size), uploaded_by = VALUES(uploaded_by), uploaded_at = CURRENT_TIMESTAMP');
+                $code = $definitions[$slot]['code'];
+                if (!$upsert) throw new RuntimeException('The upload status could not be prepared.');
+                $upsert->bind_param('issssii', $runId, $code, $originalName, $storedName, $sha256, $fileSize, $userId);
+                if (!$upsert->execute()) throw new RuntimeException('The upload status could not be saved.');
+                $upsert->close();
+                $stateUpdate = $db->prepare("UPDATE assessment_run_state SET course_code = ? WHERE run_id = ? AND status = 'draft'");
+                if (!$stateUpdate) throw new RuntimeException('The assessment course code could not be saved.');
+                $stateUpdate->bind_param('si', $detectedCourseCode, $runId);
+                if (!$stateUpdate->execute()) throw new RuntimeException('The assessment course code could not be saved.');
+                $stateUpdate->close();
+                if (!$db->commit()) throw new RuntimeException('The upload status could not be committed.');
+                if (isset($currentFiles[$slot])) {
+                    $oldPath = assessment_component_filename($currentFiles[$slot]['stored_name']);
+                    if (is_file($oldPath)) @unlink($oldPath);
+                }
+            } catch (Throwable $saveException) {
+                $db->rollback();
+                if (is_file($storedPath)) @unlink($storedPath);
+                throw $saveException;
+            }
+            $savedFiles = assessment_component_status($db, $runId);
+            $missing = assessment_missing_components($savedFiles);
+            if (!$missing) {
+                $data = assessment_merge_component_files($savedFiles);
+                workflow_validate_course_bundle($data, $course);
+                $calculated = AssessmentAttainmentCalculator::calculate($data);
+                workflow_assert_final_bundle($data, $calculated);
+                $sourceNames = array(); foreach ($savedFiles as $file) $sourceNames[] = $file['original_name'];
+                persist_assessment_run($db, $data, $calculated, $sid, $userId, implode(' + ', $sourceNames), $runId);
+                header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1'); exit;
+            }
+            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&saved=' . rawurlencode($definitions[$slot]['label'])); exit;
+        }
+        if ($action === 'finalize_component_run') {
+            $runId = isset($_POST['run_id']) ? (int)$_POST['run_id'] : 0;
+            $stateCheck = $db->prepare("SELECT r.sid, st.status FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ?");
+            $stateCheck->bind_param('i', $runId); $stateCheck->execute(); $draft = $stateCheck->get_result()->fetch_assoc(); $stateCheck->close();
+            if (!$draft || (int)$draft['sid'] !== (int)$sid || $draft['status'] !== 'draft') throw new RuntimeException('This assessment run is unavailable or already finalized.');
+            $files = assessment_component_status($db, $runId);
+            $missing = assessment_missing_components($files);
+            if ($missing) throw new RuntimeException('Upload the remaining required components: ' . implode(', ', $missing) . '.');
+            $data = assessment_merge_component_files($files);
+            workflow_validate_course_bundle($data, $course);
+            $calculated = AssessmentAttainmentCalculator::calculate($data);
+            workflow_assert_final_bundle($data, $calculated);
+            $sourceNames = array(); foreach ($files as $file) $sourceNames[] = $file['original_name'];
+            persist_assessment_run($db, $data, $calculated, $sid, $userId, implode(' + ', $sourceNames), $runId);
+            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1'); exit;
+        }
+        $upload = isset($_FILES['input_workbook']) ? $_FILES['input_workbook'] : null;
         if (!$upload || $upload['error'] !== UPLOAD_ERR_OK) throw new RuntimeException('Choose one .xlsx input workbook.');
         if ($upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) throw new RuntimeException('The workbook must be smaller than 20 MB.');
         $sourceName = basename(str_replace('\\', '/', $upload['name']));
@@ -210,36 +378,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } catch (Throwable $exception) {
         error_log('Assessment workbook import failed: ' . $exception->getMessage());
         $message = $exception->getMessage();
+        if (isset($_POST['run_id'])) $_GET['run'] = (int)$_POST['run_id'];
     }
 }
 
 $runs = array();
-$runList = $db->prepare('SELECT id, source_name, created_at FROM assessment_runs WHERE sid = ? ORDER BY id DESC LIMIT 10');
+$runList = $db->prepare("SELECT r.id, r.source_name, r.created_at, COALESCE(st.status, 'complete') AS workflow_status FROM assessment_runs r LEFT JOIN assessment_run_state st ON st.run_id = r.id WHERE r.sid = ? ORDER BY r.id DESC LIMIT 10");
 $runList->bind_param('i', $sid); $runList->execute(); $runRows = $runList->get_result();
 while ($runRow = $runRows->fetch_assoc()) $runs[] = $runRow;
 $runList->close();
 
 $selectedRun = null; $coResults = array(); $programResults = array(); $itemResults = array(); $mappingRows = array();
+$draftFiles = array(); $draftMissing = array(); $draftPreviewError = '';
 $runId = isset($_GET['run']) ? (int)$_GET['run'] : 0;
 if ($runId > 0) {
-    $runQuery = $db->prepare('SELECT id, source_name, created_at FROM assessment_runs WHERE id = ? AND sid = ?');
+    $runQuery = $db->prepare("SELECT r.id, r.source_name, r.created_at, COALESCE(st.status, 'complete') AS workflow_status, COALESCE(st.course_code, '') AS source_course_code FROM assessment_runs r LEFT JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ? AND r.sid = ?");
     $runQuery->bind_param('ii', $runId, $sid); $runQuery->execute(); $selectedRun = $runQuery->get_result()->fetch_assoc(); $runQuery->close();
     if (!$selectedRun) { http_response_code(404); exit('Assessment run not found for this course.'); }
-    $resultsQuery = $db->prepare('SELECT o.code, o.kind, r.measure, r.attainment, r.coverage FROM assessment_results r JOIN assessment_outcomes o ON o.id = r.outcome_id WHERE r.run_id = ? ORDER BY o.kind, o.code, r.measure');
-    $resultsQuery->bind_param('i', $runId); $resultsQuery->execute(); $resultRows = $resultsQuery->get_result();
-    while ($row = $resultRows->fetch_assoc()) {
-        if ($row['kind'] === 'CO') $coResults[$row['code']][$row['measure']] = $row;
-        else $programResults[$row['code']][$row['measure']] = $row;
+    if ($selectedRun['workflow_status'] === 'draft') {
+        $draftFiles = assessment_component_status($db, $runId);
+        $draftMissing = assessment_missing_components($draftFiles);
+        if ($draftFiles) {
+            try {
+                $previewData = assessment_merge_component_files($draftFiles);
+                $preview = AssessmentAttainmentCalculator::calculate($previewData);
+                foreach ($preview['cos'] as $code => $values) foreach ($values as $measure => $value) if ($value !== null && in_array($measure, array('formative', 'summative', 'direct', 'indirect'), true)) $coResults[$code][$measure] = array('attainment' => $value);
+                foreach ($preview['program_outcomes'] as $code => $values) foreach ($values as $measure => $value) if ($value !== null && in_array($measure, array('direct', 'indirect'), true)) $programResults[$code][$measure] = array('attainment' => $value, 'coverage' => $values[$measure . '_coverage']);
+                foreach ($preview['items'] as $item) $itemResults[] = array('item_code' => $item['item_code'], 'assessment_type' => $item['type'], 'category' => $item['category'], 'co_code' => $item['co'], 'max_marks' => $item['max'], 'marked_students' => $item['marks_count'], 'reached_threshold' => $item['reached_count'], 'percent_at_least_60' => $item['percent_at_least_60'], 'attainment_level' => $item['attainment']);
+                foreach ($previewData['mappings'] as $mapping) $mappingRows[] = array('co_code' => $mapping['co'], 'target_code' => $mapping['target'], 'weight' => $mapping['weight']);
+            } catch (Throwable $previewException) {
+                $draftPreviewError = $previewException->getMessage();
+            }
+        }
+    } else {
+        $draftFiles = array(); $draftMissing = array(); $draftPreviewError = '';
+        $resultsQuery = $db->prepare('SELECT o.code, o.kind, r.measure, r.attainment, r.coverage FROM assessment_results r JOIN assessment_outcomes o ON o.id = r.outcome_id WHERE r.run_id = ? ORDER BY o.kind, o.code, r.measure');
+        $resultsQuery->bind_param('i', $runId); $resultsQuery->execute(); $resultRows = $resultsQuery->get_result();
+        while ($row = $resultRows->fetch_assoc()) {
+            if ($row['kind'] === 'CO') $coResults[$row['code']][$row['measure']] = $row;
+            else $programResults[$row['code']][$row['measure']] = $row;
+        }
+        $resultsQuery->close();
+        $itemsQuery = $db->prepare('SELECT i.item_code, i.assessment_type, i.category, o.code AS co_code, i.max_marks, COUNT(m.student_id) AS marked_students, SUM(CASE WHEN m.marks >= i.max_marks * 0.60 THEN 1 ELSE 0 END) AS reached_threshold FROM assessment_items i JOIN assessment_outcomes o ON o.id = i.co_id LEFT JOIN assessment_marks m ON m.run_id = i.run_id AND m.item_id = i.id WHERE i.run_id = ? GROUP BY i.id ORDER BY o.code, i.assessment_type, i.item_code');
+        $itemsQuery->bind_param('i', $runId); $itemsQuery->execute(); $itemsRows = $itemsQuery->get_result();
+        while ($row = $itemsRows->fetch_assoc()) $itemResults[] = $row;
+        $itemsQuery->close();
+        $mapQuery = $db->prepare('SELECT co.code AS co_code, target.code AS target_code, m.weight FROM assessment_mappings m JOIN assessment_outcomes co ON co.id = m.co_id JOIN assessment_outcomes target ON target.id = m.target_outcome_id WHERE m.run_id = ? ORDER BY co.code, target.code');
+        $mapQuery->bind_param('i', $runId); $mapQuery->execute(); $mapRows = $mapQuery->get_result();
+        while ($row = $mapRows->fetch_assoc()) $mappingRows[] = $row;
+        $mapQuery->close();
     }
-    $resultsQuery->close();
-    $itemsQuery = $db->prepare('SELECT i.item_code, i.assessment_type, i.category, o.code AS co_code, i.max_marks, COUNT(m.student_id) AS marked_students, SUM(CASE WHEN m.marks >= i.max_marks * 0.60 THEN 1 ELSE 0 END) AS reached_threshold FROM assessment_items i JOIN assessment_outcomes o ON o.id = i.co_id LEFT JOIN assessment_marks m ON m.run_id = i.run_id AND m.item_id = i.id WHERE i.run_id = ? GROUP BY i.id ORDER BY o.code, i.assessment_type, i.item_code');
-    $itemsQuery->bind_param('i', $runId); $itemsQuery->execute(); $itemsRows = $itemsQuery->get_result();
-    while ($row = $itemsRows->fetch_assoc()) $itemResults[] = $row;
-    $itemsQuery->close();
-    $mapQuery = $db->prepare('SELECT co.code AS co_code, target.code AS target_code, m.weight FROM assessment_mappings m JOIN assessment_outcomes co ON co.id = m.co_id JOIN assessment_outcomes target ON target.id = m.target_outcome_id WHERE m.run_id = ? ORDER BY co.code, target.code');
-    $mapQuery->bind_param('i', $runId); $mapQuery->execute(); $mapRows = $mapQuery->get_result();
-    while ($row = $mapRows->fetch_assoc()) $mappingRows[] = $row;
-    $mapQuery->close();
+} else {
+    $draftFiles = array(); $draftMissing = array(); $draftPreviewError = '';
 }
 
 if ($userType === 'admin') include('../header/admin_header.php'); else include('../header/header.php');
@@ -263,45 +453,76 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
     </header>
 
     <?php if ($message !== '') { ?><div class="alert alert-danger" role="alert"><?php echo workflow_h($message); ?></div><?php } ?>
-    <?php if (isset($_GET['imported'])) { ?><div class="alert alert-success" role="status">Assessment calculated successfully.</div><?php } ?>
+    <?php if (isset($_GET['imported'])) { ?><div class="alert alert-success" role="status">All required files validated. Assessment calculations were saved.</div><?php } ?>
+    <?php if (isset($_GET['saved'])) { ?><div class="alert alert-success" role="status"><?php echo workflow_h($_GET['saved']); ?> saved. The draft is ready for the next file.</div><?php } ?>
 
+    <?php if (!$selectedRun) { ?>
     <section class="workflow-panel workflow-import">
-        <div><h2>New assessment</h2></div>
-        <div class="workflow-actions">
-            <a class="btn btn-default" href="template.php?sid=<?php echo (int)$sid; ?>">Excel template</a>
+        <div><h2>New assessment run</h2><p>Start a course run, then add each assessment file. Results are finalized after all required inputs validate.</p></div>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
+            <input type="hidden" name="workflow_action" value="start_component_run">
+            <button class="btn btn-primary" type="submit">Start new assessment</button>
+        </form>
+        <details class="workflow-details"><summary>Import an existing complete workbook</summary>
+            <p>Use the standard assessment template or supported legacy workbook.</p>
+            <a class="btn btn-default" href="template.php?sid=<?php echo (int)$sid; ?>">Download Excel template</a>
             <form class="sjc-upload-form workflow-upload" data-auto-upload="1" method="post" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
-                <label for="assessment_workbook" class="sjc-dropzone">
-                    <strong>Drop Excel file here or choose a file</strong>
-                    <span class="sjc-upload-status">.xlsx · 20 MB maximum</span>
-                    <input id="assessment_workbook" type="file" name="input_workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-                </label>
+                <label for="assessment_workbook" class="sjc-dropzone"><strong>Drop complete workbook or choose a file</strong><span class="sjc-upload-status">.xlsx · 20 MB maximum</span><input id="assessment_workbook" type="file" name="input_workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
             </form>
-        </div>
+        </details>
     </section>
+    <?php } ?>
 
     <section class="workflow-panel">
         <div class="workflow-section-heading"><h2>Previous assessments</h2></div>
         <?php if (!$runs) { ?><p class="workflow-empty">No saved assessments.</p><?php } else { ?>
-            <div class="table-responsive"><table class="table table-striped workflow-table"><thead><tr><th>Run</th><th>Workbook</th><th>Date</th><th></th></tr></thead><tbody>
-            <?php foreach ($runs as $run) { ?><tr><td>#<?php echo (int)$run['id']; ?></td><td><?php echo workflow_h($run['source_name']); ?></td><td><?php echo workflow_h($run['created_at']); ?></td><td><a href="workflow.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$run['id']; ?>">Open</a></td></tr><?php } ?>
+            <div class="table-responsive"><table class="table table-striped workflow-table"><thead><tr><th>Run</th><th>Workbook / files</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>
+            <?php foreach ($runs as $run) { ?><tr><td>#<?php echo (int)$run['id']; ?></td><td><?php echo workflow_h($run['source_name']); ?></td><td><?php echo $run['workflow_status'] === 'complete' ? 'Complete' : 'In progress'; ?></td><td><?php echo workflow_h($run['created_at']); ?></td><td><a href="workflow.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$run['id']; ?>">Open</a></td></tr><?php } ?>
             </tbody></table></div>
         <?php } ?>
     </section>
 
     <?php if ($selectedRun) { ?>
     <section class="workflow-panel workflow-results" id="results">
-        <div class="workflow-section-heading"><h2>Results · Run #<?php echo (int)$selectedRun['id']; ?></h2><span class="workflow-muted"><?php echo workflow_h($selectedRun['source_name']); ?> · <?php echo workflow_h($selectedRun['created_at']); ?></span></div>
+        <div class="workflow-section-heading"><h2><?php echo $selectedRun['workflow_status'] === 'complete' ? 'Results' : 'Assessment files'; ?> · Run #<?php echo (int)$selectedRun['id']; ?></h2><span class="workflow-muted"><?php echo workflow_h($selectedRun['source_name']); ?> · <?php echo workflow_h($selectedRun['created_at']); ?></span></div>
+        <?php if ($selectedRun['workflow_status'] === 'draft') { $slots = assessment_component_definitions(); $uploadedCount = count($draftFiles); ?>
+        <div class="alert alert-info" role="status"><strong><?php echo $uploadedCount; ?> of <?php echo count($slots); ?> components uploaded.</strong><?php if ($selectedRun['source_course_code'] !== '') { ?> Detected course code: <strong><?php echo workflow_h($selectedRun['source_course_code']); ?></strong>.<?php } ?> Direct, indirect, and PO/PSO final results will appear after all required files are supplied and validated. Blanks and dashes are unattempted; numeric zero is an attempted mark.</div>
+        <?php if ($draftMissing) { ?><p>Still required: <?php echo workflow_h(implode(', ', $draftMissing)); ?>.</p><?php } ?>
+        <?php if ($draftPreviewError !== '') { ?><div class="alert alert-warning" role="status">Preview unavailable: <?php echo workflow_h($draftPreviewError); ?></div><?php } ?>
+        <div class="component-upload-grid">
+            <?php foreach ($slots as $slot => $definition) { $saved = isset($draftFiles[$slot]) ? $draftFiles[$slot] : null; ?>
+            <article class="component-upload-card">
+                <h3><?php echo workflow_h($definition['label']); ?></h3>
+                <p><?php echo $saved ? 'Uploaded: ' . workflow_h($saved['original_name']) : 'Required input · ' . workflow_h($definition['format']); ?></p>
+                <?php if ($slot === 'survey' || $slot === 'mapping') { ?><a href="component_template.php?sid=<?php echo (int)$sid; ?>&amp;kind=<?php echo workflow_h($slot); ?>">Download <?php echo $slot === 'survey' ? 'survey' : 'mapping'; ?> template</a><?php } ?>
+                <?php if ($saved) { ?><small><?php echo number_format(((int)$saved['file_size']) / 1024, 1); ?> KB · <?php echo workflow_h($saved['uploaded_at']); ?></small><?php } ?>
+                <form class="sjc-upload-form" data-auto-upload="1" method="post" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
+                    <input type="hidden" name="workflow_action" value="upload_component">
+                    <input type="hidden" name="component_code" value="<?php echo workflow_h($slot); ?>">
+                    <input type="hidden" name="run_id" value="<?php echo (int)$selectedRun['id']; ?>">
+                    <label for="component_<?php echo workflow_h($slot); ?>" class="sjc-dropzone"><strong><?php echo $saved ? 'Drop replacement or choose file' : 'Drop file or choose file'; ?></strong><span class="sjc-upload-status">.xls or .xlsx · 20 MB maximum</span><input id="component_<?php echo workflow_h($slot); ?>" type="file" name="component_file" accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
+                </form>
+            </article>
+            <?php } ?>
+        </div>
+        <?php if (!$draftMissing) { ?><form method="post" class="workflow-finalize"><input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>"><input type="hidden" name="workflow_action" value="finalize_component_run"><input type="hidden" name="run_id" value="<?php echo (int)$selectedRun['id']; ?>"><button class="btn btn-success" type="submit">Validate and calculate final report</button></form><?php } ?>
+        <?php } else { ?>
         <div class="workflow-report-actions"><a class="btn btn-primary" href="report.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$selectedRun['id']; ?>&amp;format=xlsx">Download Excel report</a><a class="btn btn-success" href="report.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$selectedRun['id']; ?>&amp;format=pdf">Download PDF report</a></div>
+        <?php } ?>
         <h3>CO attainment</h3>
+        <?php if ($selectedRun['workflow_status'] === 'draft') { ?><p class="workflow-component-preview">Formative values below are a preview only. No final direct, indirect, PO or PSO result is published from an incomplete run.</p><?php } ?>
         <div class="table-responsive"><table class="table table-bordered workflow-table"><thead><tr><th>CO</th><th>Formative</th><th>Summative</th><th>Direct</th><th>Indirect</th></tr></thead><tbody>
         <?php foreach ($coResults as $code => $values) { ?><tr><th><?php echo workflow_h($code); ?></th><td><?php echo isset($values['formative']) ? number_format((float)$values['formative']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['summative']) ? number_format((float)$values['summative']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['direct']) ? number_format((float)$values['direct']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['indirect']) ? number_format((float)$values['indirect']['attainment'], 2) : '—'; ?></td></tr><?php } ?>
         </tbody></table></div>
-        <h3>PO / PSO attainment</h3>
+        <?php if ($selectedRun['workflow_status'] === 'complete') { ?><h3>PO / PSO attainment</h3>
         <div class="table-responsive"><table class="table table-bordered workflow-table"><thead><tr><th>Outcome</th><th>Direct</th><th>Indirect</th><th>Mapped COs used</th></tr></thead><tbody>
         <?php foreach ($programResults as $code => $values) { $directCoverage = isset($values['direct']) ? (int)$values['direct']['coverage'] : 0; $indirectCoverage = isset($values['indirect']) ? (int)$values['indirect']['coverage'] : 0; ?>
         <tr><th><?php echo workflow_h($code); ?></th><td><?php echo isset($values['direct']) ? number_format((float)$values['direct']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['indirect']) ? number_format((float)$values['indirect']['attainment'], 2) : '—'; ?></td><td><?php echo max($directCoverage, $indirectCoverage); ?></td></tr><?php } ?>
         </tbody></table></div>
+        <?php } ?>
         <details class="workflow-details"><summary>Assessment and mapping details</summary>
             <div class="table-responsive"><table class="table table-condensed workflow-table"><thead><tr><th>Item</th><th>CO</th><th>Type</th><th>Maximum</th><th>Students</th><th>Threshold met</th><th>Rate</th><th>Level</th></tr></thead><tbody>
             <?php foreach ($itemResults as $item) { $count = (int)$item['marked_students']; $qualified = (int)$item['reached_threshold']; ?>

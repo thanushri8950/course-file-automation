@@ -21,7 +21,7 @@ final class AssessmentAttainmentCalculator
             foreach ($scores as $score) if ($score >= $item['max'] * 0.60) $passed++;
             $percent = count($scores) ? ($passed / count($scores)) * 100 : null;
             $level = $percent === null ? null : self::level($percent);
-            $itemResults[$code] = array('item_code' => $code, 'type' => $item['type'], 'category' => $item['category'], 'co' => $item['co'], 'max' => $item['max'], 'marks_count' => count($scores), 'percent_at_least_60' => $percent, 'attainment' => $level);
+            $itemResults[$code] = array('item_code' => $code, 'type' => $item['type'], 'category' => $item['category'], 'co' => $item['co'], 'max' => $item['max'], 'marks_count' => count($scores), 'reached_count' => $passed, 'percent_at_least_60' => $percent, 'attainment' => $level);
             if (!isset($coResults[$item['co']])) $coResults[$item['co']] = array('formative' => null, 'summative' => null, 'direct' => null, 'indirect' => null, 'survey_count' => 0, 'formative_coverage' => 0, 'summative_coverage' => 0);
         }
         $surveysByCo = array();
