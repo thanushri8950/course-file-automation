@@ -9,18 +9,18 @@ $userId = (int)$_SESSION['userid']; $userType = $_SESSION['usertype'];
 $sid = ($userType === 'admin' && isset($_GET['sid'])) ? (int)$_GET['sid'] : (isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0);
 $runId = isset($_GET['run']) ? (int)$_GET['run'] : 0;
 $format = isset($_GET['format']) ? $_GET['format'] : '';
-try { ensure_assessment_workflow_schema($db); } catch (Throwable $exception) { http_response_code(500); exit('Assessment storage is unavailable.'); }
+try { assessment_require_schema($db); } catch (Throwable $exception) { http_response_code(500); exit('Assessment tables are missing. Run php scripts/setup_assessment_schema.php once.'); }
 $access = $db->prepare($userType === 'admin' ? 'SELECT sid FROM subjects WHERE sid = ?' : 'SELECT sid FROM subjects WHERE sid = ? AND fid = ?');
 if ($userType === 'admin') $access->bind_param('i', $sid); else $access->bind_param('ii', $sid, $userId);
 $access->execute(); $allowed = $access->get_result()->fetch_assoc(); $access->close();
 if (!$allowed) { http_response_code(403); exit('You do not have access to this course.'); }
-$runQuery = $db->prepare('SELECT r.id, r.source_name, r.created_at, s.academic_year, s.subject_name, s.year, s.semester, s.department, s.branch, s.section FROM assessment_runs r JOIN subjects s ON s.sid = r.sid WHERE r.id = ? AND r.sid = ?');
+$runQuery = $db->prepare('SELECT r.id, r.source_name, r.created_at, st.course_code, s.academic_year, s.subject_name, s.year, s.semester, s.department, s.branch, s.section FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id JOIN subjects s ON s.sid = r.sid WHERE r.id = ? AND r.sid = ?');
 $runQuery->bind_param('ii', $runId, $sid); $runQuery->execute(); $run = $runQuery->get_result()->fetch_assoc(); $runQuery->close();
 if (!$run) { http_response_code(404); exit('Assessment run not found.'); }
 $stateQuery = $db->prepare("SELECT status FROM assessment_run_state WHERE run_id = ?");
 if ($stateQuery) {
     $stateQuery->bind_param('i', $runId); $stateQuery->execute(); $state = $stateQuery->get_result()->fetch_assoc(); $stateQuery->close();
-    if ($state && $state['status'] !== 'complete') { http_response_code(409); exit('This is an incomplete assessment draft. Upload and validate all required files before downloading a final report.'); }
+    if (!$state || $state['status'] !== 'complete') { http_response_code(409); exit('This is an incomplete assessment draft. Upload and validate all required files before downloading a final report.'); }
 }
 $results = array(); $resultQuery = $db->prepare('SELECT o.code, o.kind, r.measure, r.attainment, r.coverage FROM assessment_results r JOIN assessment_outcomes o ON o.id = r.outcome_id WHERE r.run_id = ? ORDER BY o.kind, o.code, r.measure');
 $resultQuery->bind_param('i', $runId); $resultQuery->execute(); $resultRows = $resultQuery->get_result();
@@ -31,13 +31,17 @@ $itemsQuery->bind_param('i', $runId); $itemsQuery->execute(); $itemRows = $items
 $mappings = array(); $mappingQuery = $db->prepare('SELECT co.code AS co_code, target.code AS target_code, m.weight FROM assessment_mappings m JOIN assessment_outcomes co ON co.id = m.co_id JOIN assessment_outcomes target ON target.id = m.target_outcome_id WHERE m.run_id = ? ORDER BY co.code, target.code');
 $mappingQuery->bind_param('i', $runId); $mappingQuery->execute(); $mappingRows = $mappingQuery->get_result(); while ($row = $mappingRows->fetch_assoc()) $mappings[] = $row; $mappingQuery->close();
 
+$isSyntheticDemo = stripos((string)$run['subject_name'], 'DEMO ONLY') === 0;
 $reportSheets = array();
-$reportSheets['Summary'] = array(
-    array('SJEC Course Attainment Report'), array('Course', $run['subject_name']),
+$summaryRows = array(array('ST JOSEPH ENGINEERING COLLEGE (SJEC)'), array('COURSE ATTAINMENT REPORT'));
+if ($isSyntheticDemo) $summaryRows[] = array('DEMO ONLY - SYNTHETIC DATA - DO NOT USE FOR OFFICIAL REPORTING');
+$summaryRows = array_merge($summaryRows, array(
+    array('Course', $run['subject_name']), array('Course code', $run['course_code']),
     array('Academic year', $run['academic_year']), array('Year / semester', $run['year'] . ' / ' . $run['semester']),
     array('Department', $run['department']), array('Section / branch', $run['section']),
-    array('Input filename', $run['source_name']), array('Run number', (int)$run['id']), array('Calculated at', $run['created_at'])
-);
+    array('Input filenames', $run['source_name']), array('Run number', (int)$run['id']), array('Calculated at', $run['created_at'])
+));
+$reportSheets['Summary'] = $summaryRows;
 $coSheet = array(array('CO', 'Formative', 'Summative', 'Direct CO', 'Indirect survey', 'Formative mark entries', 'Summative mark entries', 'Survey ratings'));
 $measureValue = function ($outcomeKind, $code, $measure) use ($results) {
     return isset($results[$outcomeKind][$code][$measure]) ? (float)$results[$outcomeKind][$code][$measure]['attainment'] : '—';
@@ -83,7 +87,9 @@ if ($format === 'xlsx') {
     exit;
 }
 if ($format === 'pdf') {
-    $lines = array('SJEC Course Attainment Report', $courseLabel, 'Run #' . (int)$runId . ' · ' . $run['created_at'], 'Input file: ' . $run['source_name'], '', 'COURSE OUTCOME ATTAINMENT', 'CO | Formative | Summative | Direct (50/50) | Indirect survey');
+    $lines = array('ST JOSEPH ENGINEERING COLLEGE (SJEC)', 'COURSE ATTAINMENT REPORT');
+    if ($isSyntheticDemo) $lines[] = 'DEMO ONLY - SYNTHETIC DATA - DO NOT USE FOR OFFICIAL REPORTING';
+    $lines = array_merge($lines, array($courseLabel, 'Course code: ' . $run['course_code'], 'Academic year: ' . $run['academic_year'] . ' · Year ' . $run['year'] . ' · Semester ' . $run['semester'], 'Department: ' . $run['department'] . ' · Section: ' . $run['section'], 'Run #' . (int)$runId . ' · ' . $run['created_at'], 'Input files: ' . $run['source_name'], '', 'COURSE OUTCOME ATTAINMENT', 'CO | Formative | Summative | Direct (50/50) | Indirect survey'));
     foreach (isset($results['CO']) ? $results['CO'] : array() as $code => $measures) {
         $fmt = function ($kind, $measure) use ($measureValue, $code) { $value = $measureValue($kind, $code, $measure); return is_numeric($value) ? number_format((float)$value, 2) : 'N/A'; };
         $lines[] = $code . ' | ' . $fmt('CO', 'formative') . ' | ' . $fmt('CO', 'summative') . ' | ' . $fmt('CO', 'direct') . ' | ' . $fmt('CO', 'indirect');

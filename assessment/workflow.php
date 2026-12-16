@@ -14,16 +14,16 @@ $userId = (int)$_SESSION['userid'];
 $userType = $_SESSION['usertype'];
 $sid = ($userType === 'admin' && isset($_GET['sid'])) ? (int)$_GET['sid'] : (isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0);
 if ($userType === 'admin' && $sid > 0) $_SESSION['sid'] = $sid;
-$courseQuery = $db->prepare($userType === 'admin' ? 'SELECT sid, academic_year, subject_name, year, semester, department, branch, section FROM subjects WHERE sid = ?' : 'SELECT sid, academic_year, subject_name, year, semester, department, branch, section FROM subjects WHERE sid = ? AND fid = ?');
+$courseQuery = $db->prepare($userType === 'admin' ? 'SELECT sid, course_code, academic_year, subject_name, year, semester, department, branch, section FROM subjects WHERE sid = ?' : 'SELECT sid, course_code, academic_year, subject_name, year, semester, department, branch, section FROM subjects WHERE sid = ? AND fid = ?');
 if ($userType === 'admin') $courseQuery->bind_param('i', $sid); else $courseQuery->bind_param('ii', $sid, $userId);
 $courseQuery->execute(); $course = $courseQuery->get_result()->fetch_assoc(); $courseQuery->close();
 if (!$course) { http_response_code(403); exit('You do not have access to this course.'); }
 
 try {
-    ensure_assessment_workflow_schema($db);
+    assessment_require_schema($db);
 } catch (Throwable $exception) {
     http_response_code(500);
-    exit('Assessment storage could not be initialized. Check the database migration and XAMPP MySQL.');
+    exit('Assessment tables are missing. Run php scripts/setup_assessment_schema.php once, then reload this page.');
 }
 
 if (empty($_SESSION['assessment_workflow_csrf'])) $_SESSION['assessment_workflow_csrf'] = bin2hex(random_bytes(32));
@@ -446,10 +446,11 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
 </head>
 <body>
 <main class="assessment-workflow">
+    <div class="workflow-brand-bar"><a href="<?php echo $userType === 'admin' ? '../admin/' : '../dashboard/'; ?>"><img src="../sjec_logo.gif" alt="SJEC crest"><span><strong>St Joseph Engineering College</strong><small>Course File Automation</small></span></a><a class="workflow-signout" href="../login/logout.php">Sign out</a></div>
     <header class="workflow-heading">
         <span class="workflow-eyebrow">SJEC</span>
         <h1>Assessment workspace</h1>
-        <div class="workflow-course"><strong><?php echo workflow_h($course['subject_name']); ?></strong><span><?php echo workflow_h($course['academic_year']); ?> · Semester <?php echo (int)$course['semester']; ?> · <?php echo workflow_h($course['department']); ?> · <?php echo workflow_h($course['section']); ?></span></div>
+        <div class="workflow-course"><strong><?php echo workflow_h($course['subject_name']); ?></strong><span><?php echo workflow_h($course['course_code']); ?> · <?php echo workflow_h($course['academic_year']); ?> · Semester <?php echo (int)$course['semester']; ?> · <?php echo workflow_h($course['department']); ?> · <?php echo workflow_h($course['section']); ?></span></div>
     </header>
 
     <?php if ($message !== '') { ?><div class="alert alert-danger" role="alert"><?php echo workflow_h($message); ?></div><?php } ?>
@@ -489,7 +490,7 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
         <div class="workflow-section-heading"><h2><?php echo $selectedRun['workflow_status'] === 'complete' ? 'Results' : 'Assessment files'; ?> · Run #<?php echo (int)$selectedRun['id']; ?></h2><span class="workflow-muted"><?php echo workflow_h($selectedRun['source_name']); ?> · <?php echo workflow_h($selectedRun['created_at']); ?></span></div>
         <?php if ($selectedRun['workflow_status'] === 'draft') { $slots = assessment_component_definitions(); $uploadedCount = count($draftFiles); ?>
         <div class="alert alert-info" role="status"><strong><?php echo $uploadedCount; ?> of <?php echo count($slots); ?> components uploaded.</strong><?php if ($selectedRun['source_course_code'] !== '') { ?> Detected course code: <strong><?php echo workflow_h($selectedRun['source_course_code']); ?></strong>.<?php } ?> Direct, indirect, and PO/PSO final results will appear after all required files are supplied and validated. Blanks and dashes are unattempted; numeric zero is an attempted mark.</div>
-        <?php if ($draftMissing) { ?><p>Still required: <?php echo workflow_h(implode(', ', $draftMissing)); ?>.</p><?php } ?>
+        <?php if ($draftMissing) { ?><p>Next, upload: <?php echo workflow_h(implode(', ', $draftMissing)); ?>.</p><?php } ?>
         <?php if ($draftPreviewError !== '') { ?><div class="alert alert-warning" role="status">Preview unavailable: <?php echo workflow_h($draftPreviewError); ?></div><?php } ?>
         <div class="component-upload-grid">
             <?php foreach ($slots as $slot => $definition) { $saved = isset($draftFiles[$slot]) ? $draftFiles[$slot] : null; ?>

@@ -2,18 +2,22 @@
 // Use TCP explicitly so PHP does not depend on a MySQL socket path that can
 // differ between XAMPP and Homebrew installations.
 $dbHost = getenv('COURSEPLAN_DB_HOST') ?: '127.0.0.1';
-$dbUser = getenv('COURSEPLAN_DB_USER') ?: 'root';
+$dbUser = getenv('COURSEPLAN_DB_USER');
 $dbPassword = getenv('COURSEPLAN_DB_PASSWORD');
-if ($dbPassword === false) $dbPassword = '';
-$dbName = getenv('COURSEPLAN_DB_NAME') ?: 'courseplan';
+$dbName = getenv('COURSEPLAN_DB_NAME');
 $dbPort = (int)(getenv('COURSEPLAN_DB_PORT') ?: 3306);
+if ($dbUser === false || $dbPassword === false || $dbName === false || $dbUser === '' || $dbName === '') {
+    error_log('SJEC Course File database credentials are missing from the process environment.');
+    http_response_code(503);
+    exit('Set COURSEPLAN_DB_USER, COURSEPLAN_DB_PASSWORD, and COURSEPLAN_DB_NAME in the PHP environment, then refresh.');
+}
 
 mysqli_report(MYSQLI_REPORT_OFF);
 $db = @mysqli_connect($dbHost, $dbUser, $dbPassword, $dbName, $dbPort);
 if (!$db) {
     error_log('SJEC Course File database connection failed: ' . mysqli_connect_error());
     http_response_code(503);
-    exit('The course database is unavailable. Start MySQL in XAMPP and refresh this page.');
+    exit('The course database is unavailable. Check that MySQL is running and the COURSEPLAN_DB_* values are correct.');
 }
 if (!mysqli_set_charset($db, 'utf8mb4')) {
     error_log('SJEC Course File could not set the database connection charset: ' . mysqli_error($db));

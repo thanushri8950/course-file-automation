@@ -24,14 +24,15 @@ if (isset($_POST['Submit'])) {
     $subject = isset($_POST['subject_radio']) && $_POST['subject_radio'] === 'new'
         ? trim(isset($_POST['subject_new']) ? $_POST['subject_new'] : '')
         : trim(isset($_POST['subject']) ? $_POST['subject'] : '');
+    $courseCode = strtoupper(trim(isset($_POST['course_code']) ? $_POST['course_code'] : ''));
     $lecturerName = trim(isset($_POST['lecturer_name']) ? $_POST['lecturer_name'] : '');
     $department = isset($_POST['department']) ? $_POST['department'] : '';
     $year = isset($_POST['year']) ? (int)$_POST['year'] : 0;
     $semester = isset($_POST['semester']) ? (int)$_POST['semester'] : 0;
     $sectionBranch = isset($_POST['section_branch']) ? $_POST['section_branch'] : '';
 
-    if ($academicYear === '' || strlen($academicYear) > 12 || $subject === '' || strlen($subject) > 50) {
-        $message = 'Enter an academic year and course name.';
+    if ($academicYear === '' || strlen($academicYear) > 12 || $subject === '' || strlen($subject) > 50 || !preg_match('/^\d{2}[A-Z]{2,}\d{2,}$/', $courseCode)) {
+        $message = 'Enter an academic year, course code (for example 22DMO54), and course name.';
         $messageType = 'danger';
     } elseif (!in_array($department, $departments, true)) {
         $message = 'Choose a valid department.';
@@ -75,11 +76,12 @@ if (isset($_POST['Submit'])) {
             $emptyBranch = '';
             $progress = 0;
             $insert = $db->prepare(
-                "INSERT INTO subjects (fid, faculty_name, faculty_username, faculty_email, faculty_phone, department, branch, academic_year, subject_name, year, semester, section, progress) " .
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO subjects (course_code, fid, faculty_name, faculty_username, faculty_email, faculty_phone, department, branch, academic_year, subject_name, year, semester, section, progress) " .
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $insert->bind_param(
-                'issssssssiisi',
+                'sissssssssiisi',
+                $courseCode,
                 $facultyId,
                 $lecturerName,
                 $facultyUsername,
@@ -94,16 +96,28 @@ if (isset($_POST['Submit'])) {
                 $sectionBranch,
                 $progress
             );
-            $insert->execute();
-            ensure_course_status($db, mysqli_insert_id($db));
+            if ($insert->execute()) {
+                $assignedSid = (int)$insert->insert_id;
+                ensure_course_status($db, $assignedSid);
+                $message = 'Course assigned successfully.';
+            } else {
+                error_log('Course assignment insert failed: ' . $insert->error);
+                $message = ((int)$insert->errno === 1062)
+                    ? 'This course code is already assigned for that academic year, year, semester, and section.'
+                    : 'database error';
+                $messageType = 'danger';
+            }
             $insert->close();
-            $message = 'Course assigned successfully.';
         }
     }
 }
 
-$ay = mysqli_query($db, "SELECT DISTINCT academic_year FROM subjects ORDER BY academic_year DESC");
-$sb = mysqli_query($db, "SELECT DISTINCT subject_name FROM subjects ORDER BY subject_name");
+$yearList = $db->prepare('SELECT DISTINCT academic_year FROM subjects ORDER BY academic_year DESC');
+$yearList->execute();
+$ay = $yearList->get_result();
+$subjectList = $db->prepare('SELECT DISTINCT subject_name FROM subjects ORDER BY subject_name');
+$subjectList->execute();
+$sb = $subjectList->get_result();
 
 include("../header/admin_header.php");
 ?>
@@ -170,6 +184,9 @@ include("../header/admin_header.php");
         <label for="lecturer_name">Lecturer</label>
         <input type="text" id="lecturer_name" name="lecturer_name" maxlength="255" placeholder="Enter the faculty account name" required>
         <p class="help">First add the faculty account in Admin → Add User. Enter the same name here so the lecturer can log in and see this course.</p>
+
+        <label for="course_code">Course code</label>
+        <input id="course_code" type="text" name="course_code" maxlength="32" placeholder="e.g. 22DMO54" required>
 
         <label>Course</label>
         <div class="choice">

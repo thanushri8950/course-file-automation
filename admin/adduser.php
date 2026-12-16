@@ -15,21 +15,53 @@ if (isset($_POST['adduser'])) {
     $userMessage = 'Enter a valid role, username, name, and email address (maximum 40 characters).';
     $userMessageType = 'danger';
   } else {
-    $initialPassword = password_hash('password', PASSWORD_DEFAULT);
-    $insert = $db->prepare("INSERT INTO users (username, name, password, usertype, email, otp, reset_time) VALUES (?, ?, ?, ?, ?, 0, 0)");
-    if ($insert) {
-      $insert->bind_param('sssss', $username, $name, $initialPassword, $usertype, $email);
-      if ($insert->execute()) {
-        $userMessage = 'Account created. The local demo password is “password”.';
-        $otpEmail = $email;
-      } else {
-        $userMessage = 'Account could not be created. Check that the username and email are not already in use.';
-        $userMessageType = 'danger';
-      }
-      $insert->close();
-    } else {
-      $userMessage = 'Account could not be created because the database query failed.';
+    $duplicate = $db->prepare('SELECT username, email FROM users WHERE username = ? OR email = ? LIMIT 2');
+    if (!$duplicate) {
+      error_log('Add User duplicate check prepare failed: ' . $db->error);
+      $userMessage = 'database error';
       $userMessageType = 'danger';
+    } else {
+      $duplicate->bind_param('ss', $username, $email);
+      if (!$duplicate->execute()) {
+        error_log('Add User duplicate check failed: ' . $duplicate->error);
+        $userMessage = 'database error';
+        $userMessageType = 'danger';
+      } else {
+        $rows = $duplicate->get_result();
+        $takenUsername = false;
+        $takenEmail = false;
+        while ($existing = $rows->fetch_assoc()) {
+          $takenUsername = $takenUsername || strcasecmp($existing['username'], $username) === 0;
+          $takenEmail = $takenEmail || strcasecmp($existing['email'], $email) === 0;
+        }
+        if ($takenUsername || $takenEmail) {
+          $userMessage = $takenUsername && $takenEmail ? 'username taken and email taken' : ($takenUsername ? 'username taken' : 'email taken');
+          $userMessageType = 'danger';
+        } else {
+          $initialPassword = password_hash('password', PASSWORD_DEFAULT);
+          $insert = $db->prepare("INSERT INTO users (username, name, password, usertype, email, otp, reset_time) VALUES (?, ?, ?, ?, ?, 0, 0)");
+          if ($insert) {
+            $insert->bind_param('sssss', $username, $name, $initialPassword, $usertype, $email);
+            if ($insert->execute()) {
+              $userMessage = 'Account created. The local demo password is “password”.';
+              $otpEmail = $email;
+            } elseif ((int)$db->errno === 1062) {
+              $userMessage = 'username taken or email taken';
+              $userMessageType = 'danger';
+            } else {
+              error_log('Add User insert failed: ' . $db->error);
+              $userMessage = 'database error';
+              $userMessageType = 'danger';
+            }
+            $insert->close();
+          } else {
+            error_log('Add User insert prepare failed: ' . $db->error);
+            $userMessage = 'database error';
+            $userMessageType = 'danger';
+          }
+        }
+      }
+      $duplicate->close();
     }
   }
 }

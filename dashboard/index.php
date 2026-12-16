@@ -26,7 +26,7 @@ if (isset($_GET['sid'])) {
 include ("../login/header.php");
 
 $fid = (int)$_SESSION['userid'];
-$yearQuery = $db->prepare("SELECT DISTINCT academic_year FROM subjects WHERE fid = ? AND academic_year = '2026-2027' ORDER BY academic_year DESC");
+$yearQuery = $db->prepare("SELECT DISTINCT academic_year FROM subjects WHERE fid = ? ORDER BY academic_year DESC");
 $yearQuery->bind_param('i', $fid);
 $yearQuery->execute();
 $yearResult = $yearQuery->get_result();

@@ -1,0 +1,5 @@
+Synthetic assessment bundle for product demonstration only.
+Course: DEMO ONLY - Intro to Computing
+Course code: 22DMO54
+All student IDs, marks, survey ratings, and attainment results are invented. Do not use for official academic reporting.
+Upload the five component workbooks plus survey.xlsx and mapping.xlsx through the assessment workflow.

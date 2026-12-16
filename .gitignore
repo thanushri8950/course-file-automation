@@ -1,3 +1,9 @@
 PHPMailer/mail_credentials.php
 # Installed from composer.lock
 /vendor/
+
+# Local credentials and uploaded student/course files
+.env
+.env.*
+!.env.example
+assessment/uploads/[0-9]*/

@@ -135,3 +135,17 @@ CREATE TABLE IF NOT EXISTS assessment_run_state (
     PRIMARY KEY (run_id),
     CONSTRAINT fk_run_state_run FOREIGN KEY (run_id) REFERENCES assessment_runs (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- Legacy course-file upload table, installed once with the assessment schema.
+CREATE TABLE IF NOT EXISTS assessment_files (
+    id INT NOT NULL AUTO_INCREMENT,
+    sid INT NOT NULL,
+    category VARCHAR(50) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    stored_name VARCHAR(80) NOT NULL,
+    uploaded_by INT NOT NULL,
+    uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY course_category (sid, category)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

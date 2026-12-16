@@ -28,7 +28,8 @@ include("../header/admin_header.php");
     <title>Assessment Management</title>
     <link rel="stylesheet" href="../css/bootstrap.min.css">
     <style>
-        .assessment-admin { margin: 30px 30px 40px 300px; }
+        .assessment-admin { width: min(calc(100% - 320px), 1320px); margin: 28px 24px 48px 294px; }
+        @media (max-width: 800px) { .assessment-admin { width: auto; margin: 24px 14px 40px; } }
         .assessment-admin h2 { color: #283b68; margin-bottom: 10px; }
         .assessment-admin .table-wrap { overflow-x: auto; }
         .assessment-admin table { background: #fff; }

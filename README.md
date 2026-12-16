@@ -1,63 +1,64 @@
 # SJEC Course File Automation
 
-PHP and MySQL application for St Joseph Engineering College course files and course assessment reporting.
+PHP/MySQL course-file and assessment reporting app for St Joseph Engineering College. This repository contains legacy course-file pages plus an assessment workflow for validated component workbooks.
 
-## Run locally
+## Quick setup
 
-1. Start **MySQL Database** in XAMPP. The application connects to the existing `courseplan` database through `db.php` (default host `127.0.0.1`, port `3306`, user `root`, blank password). Set `COURSEPLAN_DB_*` environment variables if your local setup differs.
-2. From the repository root, install the locked PHP spreadsheet dependency:
+1. Install MySQL and PHP 8.2 with `mysqli`, `zip`, `xml`, and `mbstring` enabled. Install the locked spreadsheet package with `composer install`.
+2. For a clean demo database, run `mysql -u root -p < schema.sql` and `mysql -u root -p courseplan_demo < seed.sql`. This keeps the clean demo database separate from any existing `courseplan` database. This creates demo-only admin/faculty accounts and one assigned synthetic course.
+3. Set DB connection variables in the shell that will run PHP. For a default local XAMPP setup:
 
    ```sh
-   composer install
+   export COURSEPLAN_DB_HOST=127.0.0.1
+   export COURSEPLAN_DB_PORT=3306
+   export COURSEPLAN_DB_NAME=courseplan_demo
+   export COURSEPLAN_DB_USER=root
+   export COURSEPLAN_DB_PASSWORD=''
    ```
 
-3. Start the PHP development server:
+   Use your local MySQL account instead of these demo defaults when needed. Do not commit real credentials.
+4. Start the app from the repository root:
 
    ```sh
    /Applications/XAMPP/xamppfiles/bin/php -S 127.0.0.1:8000
    ```
 
-4. Open `http://127.0.0.1:8000/`, sign in with an existing account, open the assigned course and choose **Open assessment workflow**.
+5. Open `http://127.0.0.1:8000/` and sign in as `demo.admin` or `demo.faculty`. Both use `DemoPass!23` in the demo seed. `demo.faculty` is assigned to the `2026-2027` demo course.
 
-The assessment tables are created by `assessment/migration_workflow.sql` when the workspace opens. Existing course tables are not replaced. Back up the database before using real student records.
+The clean schema creates a separate `courseplan_demo` database and includes all legacy course-file and assessment tables. For an existing database, set `COURSEPLAN_DB_NAME` to its database name (often `courseplan`), make a backup, install assessment storage once with `/Applications/XAMPP/xamppfiles/bin/php scripts/setup_assessment_schema.php`, and run `mysql -u root -p courseplan < migrations/preflight_legacy.sql` to perform the read-only checks. The migration archives unlinked `status` and `rubrics` rows in dated `legacy_orphan_*_20261212` tables before adding constraints. If the preflight shows orphans in any other relationship, stop and resolve those first. Then apply `mysql -u root -p courseplan < migrations/20261212_demo_readiness.sql` once to add the course-code key and core foreign keys. Finally, run `mysql -u root -p courseplan < seed_demo.sql` to add the demo account and course. The migration converts legacy `quiz`, `rubrics`, and review course IDs from numeric text to integer keys; verify the preflight reports no non-numeric values. Existing course codes are left NULL until confirmed; do not invent codes for official courses. If a preflight query finds orphan rows, resolve them before applying the foreign keys.
 
-Draft workbooks are stored outside the public web root. For a persistent deployment, set `SJEC_ASSESSMENT_STORAGE` to a private writable directory on persistent storage; the local default uses the operating system temporary directory.
+## Happy path and synthetic data
 
-## AIML component workflow
+Admin adds a faculty account, assigns the course code and academic year, faculty opens the assigned course, uploads the seven component files, validates the run, then downloads Excel and PDF. `admin/adduser.php` reports `username taken`, `email taken`, or `database error`; new passwords use `password_hash`. Legacy plaintext sample passwords are upgraded to hashes on successful login.
 
-Start a new assessment run for a course offering, then upload these validated Excel components. The application accepts `.xls` and `.xlsx` files up to 20 MB each. Selecting or dropping a file uploads it immediately; a file can be replaced while the run is still a draft.
+`demo-data/` contains five assessment workbooks, a survey, and a mapping matrix for `22DMO54`, titled `DEMO ONLY - Intro to Computing`. Every ID, mark, survey response, and result is invented. Regenerate and validate them with:
 
-| Workspace input | Component/category | Type |
-| --- | --- | --- |
-| IA 1 | IA1 | Formative |
-| IA 2 | IA2 | Formative |
-| Assignment | AGMT | Formative |
-| Other assessment | OAA | Formative |
-| Summative assessment / SEE | SEE | Summative |
-| Course-end survey | SURVEY | Indirect attainment |
-| CO–PO / PSO mapping | MAPPING | Mapping |
+```sh
+/Applications/XAMPP/xamppfiles/bin/php scripts/generate_demo_bundle.php
+```
 
-Assessment workbooks need an `OBE_ANALYSIS` sheet with question labels in row 7, CO mapping in row 9, maximum marks in row 10, student USNs in column A, and student marks starting at row 11. The importer retains attempted numeric marks, including zero; blank and dash cells are treated as unattempted. A question mapped to multiple COs contributes its marks and maximum to each mapped CO.
+Do not use this bundle for official academic reporting. The README received with the project reports that IA1 for real course `22AIM54` has three over-maximum cells and that its matching SEE, survey, and mapping files were unavailable. The owner must confirm corrections to those real marks, and the department must provide or approve the official missing inputs. No official marks were changed here.
 
-The current confirmed direct attainment rules are: each question's threshold is 60% of its maximum; the percentage of attempted students reaching that threshold maps to levels 0 (`<50%`), 1 (`50–<60%`), 2 (`60–<70%`), or 3 (`70%+`); question attainment is weighted by question maximum to calculate CO attainment; formative and summative CO attainment are combined 50/50. Mapping weights must be whole values 1–3.
+For the assessment component format, each IA/assignment/OAA/SEE workbook needs an `OBE_ANALYSIS` worksheet: question labels in row 7, CO mappings in row 9, maxima in row 10, USNs in column A, and student marks from row 11. Survey and mapping templates can be downloaded in the workflow. Finalization rejects missing or inconsistent data; a draft is not downloadable as a final report.
 
-Files must identify the same course code, and an assessment course title must match the selected course. The finalization step refuses incomplete or inconsistent runs, including marks above a question's maximum, duplicate student/item marks, empty attempted-question columns, missing CO attainment, absent survey data, and unmapped COs. Draft previews are not downloadable as final reports. Complete runs produce Excel and PDF reports with aggregate CO and PO/PSO results, item-level checks, and mapping details; individual student marks and names are not included in those reports.
+## Database and backups
 
-## Current uploaded AIML data and outstanding inputs
+`schema.sql` and `seed.sql` rebuild a clean demo database. `docs/database-schema.md` lists every table, primary/unique key, and relationship. `courseplan.sql` remains the historical imported dump. Assessment schema creation is an explicit setup command, not a page-load action.
 
-The provided `IA1.xls`, `IA2.xls`, `AGMT.xls`, and `OAA.xls` contain course code `22AIM54` (Theory of Computation). IA2, AGMT, and OAA parse successfully. IA1 is intentionally rejected because its marks exceed the listed maxima: row 19 question `3-2a` has 6/4; row 46 question `1-5` has 8/2; row 46 question `2-1a` has 8/4. Correct those source cells with the course owner before uploading IA1; the importer does not clamp or silently discard those marks.
+Make a backup before migrations or using real student records:
 
-A matching 22AIM54 summative/SEE workbook, AIML course-end survey, and AIML CO–PO/PSO mapping workbook were not among the validated inputs. The separate 22CSE54 CSE workbooks are not substituted for AIML. Until the three matching AIML inputs and corrected IA1 are supplied, the application keeps the run in draft and does not claim final direct/indirect/PO/PSO results.
+```sh
+mysqldump -h "$COURSEPLAN_DB_HOST" -P "$COURSEPLAN_DB_PORT" -u "$COURSEPLAN_DB_USER" -p "$COURSEPLAN_DB_NAME" > /private/tmp/courseplan-backup.sql
+```
 
-The indirect attainment rule must be checked against the AIML survey format and the HOD's approved computation before official use. This implementation currently counts survey ratings of 3 or above and applies the same four attainment bands; the survey file adapter accepts either student-level `Survey` rows (`USN`, `CO`, `Rating`) or a `Sheet1` CO-by-rating count table.
+Restore into a stopped/empty target database after checking the target name:
 
-## Implementation notes
+```sh
+mysql -h "$COURSEPLAN_DB_HOST" -P "$COURSEPLAN_DB_PORT" -u "$COURSEPLAN_DB_USER" -p "$COURSEPLAN_DB_NAME" < /private/tmp/courseplan-backup.sql
+```
 
-- `assessment/lib/ComponentWorkbook.php` parses the component workbooks and validates course, CO, mark, survey, and mapping data.
-- `assessment/lib/Calculator.php` contains the attainment calculations.
-- `assessment/lib/ComponentWorkflow.php` defines required upload slots and keeps staged workbooks outside the public web root.
-- `assessment/migration_workflow.sql` creates the structured assessment tables while retaining each import run.
-- `assessment/workflow.php` provides the faculty/admin upload, draft, validation, calculation, and preview flow.
-- `assessment/report.php` creates final Excel and PDF outputs and blocks draft downloads.
+Draft workbook files live outside the public web root by default. Set `SJEC_ASSESSMENT_STORAGE` to a private, persistent writable directory for deployment.
 
-The project is a prototype, not a production deployment. Before real college deployment, configure secrets outside source control, use HTTPS, review every legacy access route, establish role-based access and audit policies, and agree on student-data retention and backups. Preserve the upstream project's license and attribution when distributing this adaptation.
+## Rehearsal and limits
+
+Follow [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for the three-minute presentation. The supplied screen recording should remain available as a fallback. The database rebuild and seven synthetic inputs are reproducible, but installing migrations into an existing MySQL instance requires a running local database and a verified backup. The legacy app still has older pages outside the demo path that use string-built SQL; review those before production deployment. Use HTTPS, rotate demo credentials, and agree on student-data retention before real deployment.

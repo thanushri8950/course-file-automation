@@ -1,6 +1,7 @@
 <?php
 session_start();
 require("../db.php");
+require_once __DIR__ . '/lib/schema.php';
 
 if (!isset($_SESSION['userid'])) {
     header("Location:../login/index_login.php");
@@ -59,21 +60,10 @@ $message = '';
 $messageType = 'success';
 
 try {
-    $db->query(
-        "CREATE TABLE IF NOT EXISTS assessment_files (" .
-        "id INT NOT NULL AUTO_INCREMENT, " .
-        "sid INT NOT NULL, " .
-        "category VARCHAR(50) NOT NULL, " .
-        "original_name VARCHAR(255) NOT NULL, " .
-        "stored_name VARCHAR(80) NOT NULL, " .
-        "uploaded_by INT NOT NULL, " .
-        "uploaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " .
-        "PRIMARY KEY (id), KEY course_category (sid, category)" .
-        ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-    );
-} catch (mysqli_sql_exception $exception) {
+    assessment_require_schema($db);
+} catch (Throwable $exception) {
     http_response_code(500);
-    exit('Could not prepare the course assessment storage. Check that the database user can create tables.');
+    exit('Assessment tables are missing. Run php scripts/setup_assessment_schema.php once, then reload this page.');
 }
 
 if (empty($_SESSION['assessment_csrf'])) {
@@ -244,6 +234,8 @@ if ($userType === 'admin') {
     <script src="../js/drag-upload.js"></script>
     <style>
         .assessment-page { max-width: 1100px; margin: 28px auto; padding: 0 18px 40px; }
+        @media (min-width: 801px) { body:has(#sidebar) .assessment-page { margin-left: max(294px, calc((100% - 1100px) / 2)); margin-right: 20px; } }
+        @media (max-width: 800px) { body:has(#sidebar) .assessment-page { margin: 20px 12px; padding: 0 8px 30px; } }
         .assessment-intro { margin-bottom: 22px; }
         .assessment-card { background: #fff; border: 1px solid #d9e0e8; border-radius: 8px; box-shadow: 0 4px 12px rgba(20, 40, 70, .08); margin-bottom: 18px; padding: 20px; }
         .assessment-card h3 { color: #283b68; font-size: 20px; margin: 0 0 14px; }

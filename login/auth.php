@@ -21,8 +21,16 @@ if (isset($_POST['login']))
 
 	// Existing sample accounts use plain-text passwords; keep them working while
 	// comparing the submitted password without placing it in a SQL query.
-	$passwordMatches = $row && (password_verify($password, (string)$row['password']) || hash_equals((string)$row['password'], $password));
+	$storedPassword = $row ? (string)$row['password'] : '';
+	$passwordWasHashed = $row && password_verify($password, $storedPassword);
+	$passwordMatches = $passwordWasHashed || ($row && hash_equals($storedPassword, $password));
 	if ($passwordMatches && in_array($row['usertype'], array('faculty', 'admin'), true)) {
+		// Upgrade legacy plaintext sample accounts to password_hash after a successful login.
+		if (!$passwordWasHashed) {
+			$upgradeHash = password_hash($password, PASSWORD_DEFAULT);
+			$upgrade = $db->prepare('UPDATE users SET password = ? WHERE userid = ?');
+			if ($upgrade) { $upgrade->bind_param('si', $upgradeHash, $row['userid']); $upgrade->execute(); $upgrade->close(); }
+		}
 		session_regenerate_id(true);
 		$_SESSION['userid'] = (int)$row['userid'];
 		$_SESSION['username'] = $row['username'];
