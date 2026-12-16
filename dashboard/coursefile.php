@@ -31,8 +31,25 @@ if (isset($_GET['sid']))
 }
 if (empty($_SESSION['sid'])) { header("Location:../dashboard/index.php"); exit; }
 $sid = (int)$_SESSION['sid'];
-$email = isset($_SESSION['email']) ? $_SESSION['email'] : '';
+$courseTitle = isset($_SESSION['subject_name']) ? (string)$_SESSION['subject_name'] : 'Course workspace';
 $data = ensure_course_status($db, $sid);
+$statusItems = array(
+  array('label' => 'Individual time table', 'field' => 'individual_time_table', 'icon' => 'IT'),
+  array('label' => 'Class time table', 'field' => 'class_time_table', 'icon' => 'CT'),
+  array('label' => 'Course plan', 'field' => 'course_plan', 'icon' => 'CP'),
+  array('label' => 'Lesson plan', 'field' => 'lesson_plan', 'icon' => 'LP'),
+  array('label' => 'Assignment', 'field' => 'assignment', 'icon' => 'AS'),
+  array('label' => 'Mid question paper', 'field' => 'mid', 'icon' => 'MQ'),
+  array('label' => 'Remedial classes', 'field' => 'remedial', 'icon' => 'RC'),
+  array('label' => 'Tutorial', 'field' => 'tutorial', 'icon' => 'TU'),
+  array('label' => 'Quiz', 'field' => 'quiz', 'icon' => 'QZ'),
+  array('label' => 'Notes', 'field' => 'notes', 'icon' => 'NT'),
+  array('label' => 'CO-PO attainment', 'field' => 'co_po', 'icon' => 'CO')
+);
+$completedCount = 0;
+foreach ($statusItems as $item) {
+  if (isset($data[$item['field']]) && $data[$item['field']] === 'Completed') $completedCount++;
+}
 include("../header/header.php");
 
 ?>
@@ -44,215 +61,133 @@ include("../header/header.php");
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" type="text/css" href="../css/bootstrap.min.css">
 <style>
-#sidebar
-{
-    padding-left: 10px;
+.sjc-coursefile-page {
+  width: calc(100% - 270px) !important;
+  max-width: none !important;
+  margin: 0 0 0 270px;
+  padding: 30px clamp(18px, 3vw, 42px) 48px;
 }
-#sidebar.active {
-  margin-left: -270px;
+body:has(#sidebar.active) .sjc-coursefile-page {
+  width: 100% !important;
+  margin-left: 0;
 }
-ul
-{
-    list-style: none;
+.sjec-assessment-launch {
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  margin: 0 0 20px; padding: 25px 28px;
+  border: 1px solid #dce9e2; border-left: 5px solid #18865c; border-radius: 15px;
+  background: linear-gradient(115deg, #eff9f3, #fff 72%);
+  box-shadow: 0 8px 24px rgba(24,56,42,.06);
 }
-body {
-  font-family: "Lato", sans-serif;
+.sjec-assessment-launch__copy { min-width: 0; }
+.sjec-assessment-launch__eyebrow { margin: 0 0 5px; color: #167950; font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.sjec-assessment-launch h1 { margin: 0; color: #173d2d; font-size: clamp(23px,2.3vw,30px); font-weight: 750; }
+.sjec-assessment-launch__subtitle { margin: 7px 0 0; color: #66756d; font-size: 14px; }
+.sjec-assessment-launch__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sjec-assessment-launch__primary, .sjec-assessment-launch__secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 11px 15px; border-radius: 9px; font-weight: 700; text-decoration: none !important; white-space: nowrap;
 }
-
-.sidenav {
-  height: 100%;
-  width: 230px;
-  position: fixed;
-  z-index: 1;
-  top: 0;
-  left: 0;
-  background-color: #111;
-  overflow-x: hidden;
-  padding-top: 20px;
+.sjec-assessment-launch__primary { color: #fff; background: #167950; }
+.sjec-assessment-launch__primary:hover { color: #fff; background: #105f3e; }
+.sjec-assessment-launch__secondary { color: #315347; border: 1px solid #cfdcd5; background: #fff; }
+.sjec-assessment-launch__secondary:hover { color: #167950; border-color: #167950; }
+.sjc-coursefile-status-card { overflow: hidden; border: 1px solid #e1e6ef; border-radius: 15px; background: #fff; box-shadow: 0 8px 26px rgba(23,27,89,.055); }
+.sjc-coursefile-status-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 22px 26px; border-bottom: 1px solid #e9edf3; }
+.sjc-coursefile-status-heading h2 { margin: 0; color: #171b59; font-size: 21px; font-weight: 750; }
+.sjc-coursefile-status-heading p { margin: 5px 0 0; color: #6e7484; font-size: 14px; }
+.sjc-coursefile-progress { display: flex; align-items: baseline; gap: 7px; padding: 9px 13px; border: 1px solid #dcebe3; border-radius: 999px; background: #f2faf5; color: #176b4b; white-space: nowrap; }
+.sjc-coursefile-progress strong { font-size: 17px; }
+.sjc-coursefile-progress span { font-size: 12px; font-weight: 650; }
+.sjc-coursefile-table-wrap { width: 100%; overflow-x: auto; }
+.sjc-coursefile-table { width: 100%; margin: 0; border-collapse: collapse; }
+.sjc-coursefile-table th { padding: 13px 24px; color: #6e7484; background: #f8f9fc; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
+.sjc-coursefile-table th:last-child, .sjc-coursefile-table td:last-child { width: 210px; text-align: right; }
+.sjc-coursefile-table td { padding: 13px 24px; border-top: 1px solid #edf0f5; color: #293044; font-size: 14px; text-align: left; }
+.sjc-coursefile-table tbody tr:hover { background: #fafbfd; }
+.sjc-coursefile-name { display: flex; align-items: center; gap: 12px; font-weight: 650; }
+.sjc-coursefile-icon { display: grid; width: 32px; height: 32px; flex: 0 0 32px; place-items: center; border-radius: 9px; color: #315e9b; background: #edf3fb; font-size: 13px; font-weight: 800; }
+.sjc-status-pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 126px; padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 750; }
+.sjc-status-pill__icon { display: inline-grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; font-size: 11px; }
+.sjc-status-pill--complete { color: #146b4b; background: #eaf7f0; }
+.sjc-status-pill--complete .sjc-status-pill__icon { color: #fff; background: #20885f; }
+.sjc-status-pill--attention { color: #8d5b08; background: #fff6e5; }
+.sjc-status-pill--attention .sjc-status-pill__icon { color: #fff; background: #d69a2d; }
+.sjc-status-pill--pending { color: #626c7c; background: #f0f2f6; }
+.sjc-status-pill--pending .sjc-status-pill__icon { color: #626c7c; background: #dfe3ea; }
+@media (max-width: 800px) {
+  .sjc-coursefile-page { width: 100% !important; margin: 0; padding: 22px 14px 36px; }
+  .sjec-assessment-launch { align-items: flex-start; flex-direction: column; padding: 21px; }
+  .sjec-assessment-launch__actions { width: 100%; }
+  .sjec-assessment-launch__primary, .sjec-assessment-launch__secondary { flex: 1; }
 }
-
-.sidenav a {
-  padding: 6px 8px 6px 16px;
-  height: 20px;
-  text-decoration: none;
-  font-size: 15px;
-  color: #fff;
-  display: block;
-}
-
-.sidenav a:hover {
-  color: #f1f1f1;
-  background-color: green; 
-}
-
-.main {
-  margin-left: 230px; /* Same as the width of the sidenav */
-  font-size: 15px; /* Increased text to enable scrolling */
-  padding: 0px 10px;
-}
-
-@media screen and (max-height: 450px) {
-  .sidenav {padding-top: 15px;}
-  .sidenav a {font-size: 1px;}
-}
-th,td
-{
-   border: 1px solid black;
-   text-align: center;
-}
-.account_options
-{
-  border: 1px solid black;
-  text-align: center;
-}
-.account_options ul
-{
-  padding: 0;
-  margin-top: 20px;
-}
-.account_options li
-{
-  margin-top: 10px;
+@media (max-width: 560px) {
+  .sjc-coursefile-status-heading { align-items: flex-start; flex-direction: column; padding: 18px; }
+  .sjc-coursefile-table, .sjc-coursefile-table tbody, .sjc-coursefile-table tr, .sjc-coursefile-table td { display: block; width: 100%; }
+  .sjc-coursefile-table thead { display: none; }
+  .sjc-coursefile-table tbody tr { padding: 9px 16px; border-top: 1px solid #edf0f5; }
+  .sjc-coursefile-table td, .sjc-coursefile-table td:last-child { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 7px 0; border: 0; text-align: right; }
+  .sjc-coursefile-table td:first-child { justify-content: flex-start; text-align: left; }
+  .sjc-coursefile-table td:last-child::before { content: "Status"; color: #6e7484; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+  .sjc-status-pill { min-width: 116px; }
 }
 </style>
 </head>
 <body>
 
-<main class="container sjc-coursefile-page">
+<main class="sjc-coursefile-page">
   <section class="sjec-assessment-launch" aria-labelledby="assessment-launch-title">
     <div class="sjec-assessment-launch__copy">
-      <h1 id="assessment-launch-title">Assessment workspace</h1>
+      <p class="sjec-assessment-launch__eyebrow">Course workspace</p>
+      <h1 id="assessment-launch-title"><?php echo htmlspecialchars($courseTitle, ENT_QUOTES, 'UTF-8'); ?></h1>
+      <p class="sjec-assessment-launch__subtitle">Course file documents and assessment tools for your selected subject.</p>
     </div>
     <div class="sjec-assessment-launch__actions">
       <a class="sjec-assessment-launch__primary" href="../assessment/workflow.php">Open assessment workflow <span aria-hidden="true">→</span></a>
       <a class="sjec-assessment-launch__secondary" href="../assessment/index.php">Course documents</a>
     </div>
   </section>
-  <style>
-    .sjec-assessment-launch{display:flex;align-items:center;justify-content:space-between;gap:24px;margin:28px 0 20px;padding:26px 30px;border:1px solid #d8e6df;border-left:5px solid #18865c;border-radius:14px;background:linear-gradient(115deg,#f1faf5,#fff 75%);box-shadow:0 8px 24px rgba(24,56,42,.06)}
-    .sjec-assessment-launch__copy{max-width:650px}.sjec-assessment-launch h1{margin:7px 0 8px;color:#173d2d;font-size:25px;font-weight:750}
-    .sjec-assessment-launch__actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.sjec-assessment-launch__primary,.sjec-assessment-launch__secondary{display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:12px 17px;border-radius:8px;font-weight:700;text-decoration:none!important;white-space:nowrap}.sjec-assessment-launch__primary{background:#167950;color:#fff}.sjec-assessment-launch__primary:hover{background:#105f3e;color:#fff}.sjec-assessment-launch__secondary{border:1px solid #cfdcd5;color:#315347;background:#fff}.sjec-assessment-launch__secondary:hover{border-color:#167950;color:#167950}
-    @media(max-width:760px){.sjec-assessment-launch{align-items:flex-start;flex-direction:column;padding:21px}.sjec-assessment-launch__actions{width:100%}.sjec-assessment-launch__primary,.sjec-assessment-launch__secondary{flex:1}}
-  </style>
-  <div class="row">
-    <div class="col-sm-12">
-      <!-- <img src="download.png" style="margin-left: 350px; margin-top: 250px;"> -->
-      <div class="container sjc-coursefile-status-wrap">
-        <div class="row">
-          <div class="col-sm-6">
-            <table class="table table-striped" id="myTable">
-              <!-- <col width="80px"> -->
-              <!-- <col width="20px"> -->
-              <tr>
-                <th><font size="4px">Course file</font></th>
-                <th><font size="4px">Status</font></th>
-              </tr>
-                <tr>
-                    
-                    <td><font size="4px">Individual time table</font></td>
-                    <td>
-                      <?php if ($data['individual_time_table']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['individual_time_table'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                <tr>
-                  <!-- <img src="../icons/checked.svg"> -->
-                    
-                    <td><font size="4px">Class time table</font></td>
-                    <td>
-                      <?php if ($data['class_time_table']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['class_time_table'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Course Plan</font></td>
-                    <td>
-                      <?php if ($data['course_plan']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['course_plan'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Lesson Plan</font></td>
-                    <td>
-                      <?php if ($data['lesson_plan']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['lesson_plan'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Assignment</font></td>
-                    <td>
-                      <?php if ($data['assignment']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['assignment'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Mid Question paper</font></td>
-                    <td>
-                      <?php if ($data['mid']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['mid'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Remedial classes</font></td>
-                    <td>
-                      <?php if ($data['remedial']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['remedial'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Tutorial</font></td>
-                    <td>
-                      <?php if ($data['tutorial']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['tutorial'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
-                  <tr>
-                    
-                    <td><font size="4px">Quiz</font></td>
-                    <td>
-                      <?php if ($data['quiz']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['quiz'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr>
 
-                  <tr>
-                    
-                    <td><font size="4px">Notes</font></td>
-                    <td>
-                      <?php if ($data['notes']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['notes'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr> 
-                  <tr>
-                    
-                    <td><font size="4px">CO-PO Attainment</font></td>
-                    <td>
-                      <?php if ($data['co_po']=="Completed") echo "<img src='../icons/checked.svg'>";
-                          else if(substr($data['co_po'], 0, 5) == "_req_") echo "<img src='../icons/alert.svg'>"; ?>
-                    </td>
-                  </tr> 
-                <!-- </tr> -->
-              </table>
-          </div>
-          <div class="col-sm-6">
-            <div class="account_options">
-              <h3>Hi <?php echo $_SESSION['name'] ?></h3>
-              <ul>
-                <li><a href="../login/otp.php?email=<?php echo $email ?>">Change Password</a></li>
-                <li><a href="../login/logout.php">Logout</a></li>
-              </ul>
-            </div>
-          </div>
-        </div>
+  <section class="sjc-coursefile-status-card" aria-labelledby="coursefile-status-title">
+    <div class="sjc-coursefile-status-heading">
+      <div>
+        <h2 id="coursefile-status-title">Course file checklist</h2>
+        <p>Track the documents prepared for this course.</p>
+      </div>
+      <div class="sjc-coursefile-progress" aria-label="<?php echo $completedCount; ?> of <?php echo count($statusItems); ?> documents complete">
+        <strong><?php echo $completedCount; ?>/<?php echo count($statusItems); ?></strong>
+        <span>complete</span>
       </div>
     </div>
-  </div>
+    <div class="sjc-coursefile-table-wrap">
+      <table class="sjc-coursefile-table">
+        <thead>
+          <tr><th scope="col">Course file</th><th scope="col">Status</th></tr>
+        </thead>
+        <tbody>
+          <?php foreach ($statusItems as $item):
+            $statusValue = isset($data[$item['field']]) ? (string)$data[$item['field']] : '';
+            if ($statusValue === 'Completed') {
+              $statusClass = 'complete'; $statusLabel = 'Completed'; $statusIcon = '✓';
+            } elseif (strncmp($statusValue, '_req_', 5) === 0) {
+              $statusClass = 'attention'; $statusLabel = 'Needs attention'; $statusIcon = '!';
+            } else {
+              $statusClass = 'pending'; $statusLabel = 'Pending'; $statusIcon = '·';
+            }
+          ?>
+          <tr>
+            <td>
+              <span class="sjc-coursefile-name">
+                <span class="sjc-coursefile-icon" aria-hidden="true"><?php echo htmlspecialchars($item['icon'], ENT_QUOTES, 'UTF-8'); ?></span>
+                <?php echo htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8'); ?>
+              </span>
+            </td>
+            <td><span class="sjc-status-pill sjc-status-pill--<?php echo $statusClass; ?>"><span class="sjc-status-pill__icon" aria-hidden="true"><?php echo $statusIcon; ?></span><?php echo $statusLabel; ?></span></td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </section>
 </main>
    
 </body>

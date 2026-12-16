@@ -8,6 +8,9 @@ if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['u
 
 if (isset($_SESSION['is_admin'])) if ($_SESSION['is_admin']) $_SESSION['name'] = $_SESSION['admin_name'];
 $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
+$adminCurrentPage = basename(isset($_SERVER['PHP_SELF']) ? $_SERVER['PHP_SELF'] : '');
+$adminHomeActive = $adminCurrentPage === 'index.php';
+$adminLecturerActive = in_array($adminCurrentPage, array('editable.php', 'faculty.php'), true);
 
 ?>
 		<script src="../js/jquery.min.js"></script>
@@ -57,7 +60,7 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 			  	
 			  	<div class="menu">
 			  		<ul>
-					<li><h2 style="margin: 0!important;padding: 0;"><a href="../admin/" class="logo sjc-brand"><img class="sjc-brand__logo" src="../sjec_logo.gif" alt="SJEC crest"><span class="sjc-brand__text"><strong>SJEC</strong><small>Course Files</small></span></a></h2></li>
+					<li><h2 style="margin: 0!important;padding: 0;"><span class="logo sjc-brand" role="img" aria-label="SJEC Course Files"><img class="sjc-brand__logo" src="../sjec_logo.gif" alt=""><span class="sjc-brand__text"><strong>SJEC</strong><small>Course Files</small></span></span></h2></li>
 			  			<!-- <li style="color: white;font-size: 50px;font-weight: 100;">|</li> -->
 			  			<!-- <div class="menu_items">
 				  			<li style="margin-left: 50px;"><a href="../dashboard">Dashboard</a></li>
@@ -79,11 +82,11 @@ $name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
 				        </button>
 			        </div>
 					<div class="p-4">
-							<h1><a href="../admin/" class="logo"><img src="../sjec_logo.gif" alt="SJEC crest"><span>SJEC<span>Course Files</span></span></a></h1>
+							<h1><span class="logo" role="img" aria-label="SJEC Course Files"><img src="../sjec_logo.gif" alt=""><span>SJEC<span>Course Files</span></span></span></h1>
 		        <ul class="list-unstyled components mb-5">
-		          <li class="active"><a href="../admin/editable.php"><span class="fa fa-home mr-3"></span> Home</a></li>
+		          <li class="<?php echo $adminHomeActive ? 'active' : ''; ?>"><a href="../admin/index.php"><span class="fa fa-home mr-3"></span> Home</a></li>
 		          
-		          <li><a href="../admin/editable.php">Edit Lecturer</a></li>
+		          <li class="<?php echo $adminLecturerActive ? 'active' : ''; ?>"><a href="../admin/editable.php">Edit Lecturer</a></li>
 		          <li><a href="../admin/assign.php">Assign Lecturer</a></li>
 		          <li><a href="../admin/verify.php">Review All</a></li>
 		          <li><a href="../admin/adduser.php">Add User</a></li>
