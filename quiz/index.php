@@ -1,56 +1,72 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-// $email = $_POST['email'];
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-
-
-if (isset($_POST['save_quiz']))
-{
-    $name = $_POST['qname'];
-    $link = $_POST['qlink'];
-    $sql = "INSERT into quiz(`sid`, `name`, `link`) values('$sid', '$name', '$link') ";
-    mysqli_query($db, $sql);
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
-
-}
-if (isset($_GET['del_quiz_link']))
-{
-    $qid = $_GET['del_quiz_link'];
-
-    $sql = "DELETE from quiz where id='$qid' ";
-    mysqli_query($db, $sql);
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
 
-// echo $id;
-$sql = "SELECT * FROM quiz where sid='$sid' ";
-$res = mysqli_query($db, $sql);
-
-
-// Send to Admin
-$qry = "SELECT quiz from status where sid='$sid' ";
-$sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['quiz'];
-
-if (isset($_GET['send']))
-{
-    $value = $sta;
-    if(substr($sta, 0, 5) != "_req_") $value = "_req_".$value;
-    else $value = substr($sta, 5);
-    
-    $qry = "UPDATE status set quiz='$value' where sid='$sid' ";
-    mysqli_query($db,$qry);
-    // echo $qry;
-    
-    ?><script type="text/javascript">window.location.href="index.php"</script><?php
+if (isset($_POST['save_quiz'])) {
+    $name = trim(isset($_POST['qname']) ? (string)$_POST['qname'] : '');
+    $link = trim(isset($_POST['qlink']) ? (string)$_POST['qlink'] : '');
+    if ($name !== '' && $link !== '') {
+        try {
+            $supabase->insert('quiz', array(
+                'sid' => $sid,
+                'name' => $name,
+                'link' => $link,
+            ));
+        } catch (Throwable $exception) {
+            error_log('Save quiz failed: ' . $exception->getMessage());
+        }
+    }
+    header('Location: index.php');
+    exit;
 }
-// End
 
+if (isset($_GET['del_quiz_link'])) {
+    $qid = (int)$_GET['del_quiz_link'];
+    if ($qid > 0) {
+        try {
+            $supabase->delete('quiz', array('id' => 'eq.' . $qid, 'sid' => 'eq.' . $sid));
+        } catch (Throwable $exception) {
+            error_log('Delete quiz failed: ' . $exception->getMessage());
+        }
+    }
+    header('Location: index.php');
+    exit;
+}
+
+$quizzes = array();
+try {
+    $quizzes = $supabase->select('quiz', array(
+        'select' => 'id,name,link',
+        'sid' => 'eq.' . $sid,
+        'order' => 'id.desc',
+    ));
+} catch (Throwable $exception) {
+    error_log('Fetch quiz failed: ' . $exception->getMessage());
+}
+
+$statusRow = ensure_course_status($supabase, $sid);
+$sta = isset($statusRow['quiz']) ? (string)$statusRow['quiz'] : '';
+
+if (isset($_GET['send'])) {
+    $value = (substr($sta, 0, 5) !== '_req_') ? ('_req_' . $sta) : substr($sta, 5);
+    try {
+        $supabase->update('status', array('sid' => 'eq.' . $sid), array('quiz' => $value));
+    } catch (Throwable $exception) {
+        error_log('Quiz status update failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php');
+    exit;
+}
+
+include('../header/header.php');
 ?>
 
 
@@ -148,13 +164,14 @@ if (isset($_GET['send']))
                     </thead>
                     <tbody>
                     <?php 
-                    while ($data = mysqli_fetch_assoc($res)) {
+                    foreach ($quizzes as $data) {
+                        $rawLink = (string)$data['link'];
+                        $hrefLink = (preg_match('/^https?:\/\//i', $rawLink)) ? $rawLink : ('http://' . $rawLink);
                     ?>
                     <tr>
-                        <td><?php echo $data['name']; ?></td>
-                        <!-- <td><?php echo $data['modified']; ?></td> -->
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="window.location.href='<?php echo "http://".$data['link'] ?>' ">View</button></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_quiz_link=<?php echo $data['id'] ?>'">Delete</button></td>
+                        <td><?php echo htmlspecialchars($data['name'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="window.open(<?php echo htmlspecialchars(json_encode($hrefLink), ENT_QUOTES, 'UTF-8'); ?>, '_blank')">View</button></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_quiz_link=<?php echo (int)$data['id'] ?>'">Delete</button></td>
                     </tr>
                     <?php } ?>
                     </tbody>

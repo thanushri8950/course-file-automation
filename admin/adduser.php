@@ -1,69 +1,44 @@
 <?php
-include("../header/admin_header.php");
-require "../db.php";
+require_once __DIR__ . '/../header/admin_header.php';
 
 $userMessage = '';
 $userMessageType = 'success';
-$otpEmail = '';
-if (isset($_POST['adduser'])) {
-  $usertype = isset($_POST['usertype']) ? $_POST['usertype'] : '';
-  $username = trim(isset($_POST['username']) ? $_POST['username'] : '');
-  $name = trim(isset($_POST['name']) ? $_POST['name'] : '');
-  $email = trim(isset($_POST['email']) ? $_POST['email'] : '');
+$existingUsers = array();
 
-  if (!in_array($usertype, array('faculty', 'admin'), true) || $username === '' || strlen($username) > 255 || $name === '' || strlen($name) > 255 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 40) {
-    $userMessage = 'Enter a valid role, username, name, and email address (maximum 40 characters).';
+if (isset($_POST['adduser'])) {
+  $usertype = isset($_POST['usertype']) ? (string)$_POST['usertype'] : '';
+  $username = trim(isset($_POST['username']) ? (string)$_POST['username'] : '');
+  $name = trim(isset($_POST['name']) ? (string)$_POST['name'] : '');
+  $email = strtolower(trim(isset($_POST['email']) ? (string)$_POST['email'] : ''));
+
+  if (!in_array($usertype, array('faculty', 'admin'), true) || $username === '' || strlen($username) > 255 || $name === '' || strlen($name) > 255 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 255) {
+    $userMessage = 'Enter a valid role, username, name, and email address.';
     $userMessageType = 'danger';
   } else {
-    $duplicate = $db->prepare('SELECT username, email FROM users WHERE username = ? OR email = ? LIMIT 2');
-    if (!$duplicate) {
-      error_log('Add User duplicate check prepare failed: ' . $db->error);
+    try {
+      $created = $supabase->adminCreateUser($usertype, $username, $name, $email, 'password');
+      $createdName = isset($created['user']['username']) ? (string)$created['user']['username'] : $username;
+      $userMessage = 'Account created in Supabase Auth for “' . $createdName . '”. Initial password is “password”.';
+      $userMessageType = 'success';
+    } catch (SupabaseApiException $exception) {
+      $userMessage = $exception->getMessage();
+      $userMessageType = 'danger';
+    } catch (Throwable $exception) {
+      error_log('Add User failed: ' . $exception->getMessage());
       $userMessage = 'database error';
       $userMessageType = 'danger';
-    } else {
-      $duplicate->bind_param('ss', $username, $email);
-      if (!$duplicate->execute()) {
-        error_log('Add User duplicate check failed: ' . $duplicate->error);
-        $userMessage = 'database error';
-        $userMessageType = 'danger';
-      } else {
-        $rows = $duplicate->get_result();
-        $takenUsername = false;
-        $takenEmail = false;
-        while ($existing = $rows->fetch_assoc()) {
-          $takenUsername = $takenUsername || strcasecmp($existing['username'], $username) === 0;
-          $takenEmail = $takenEmail || strcasecmp($existing['email'], $email) === 0;
-        }
-        if ($takenUsername || $takenEmail) {
-          $userMessage = $takenUsername && $takenEmail ? 'username taken and email taken' : ($takenUsername ? 'username taken' : 'email taken');
-          $userMessageType = 'danger';
-        } else {
-          $initialPassword = password_hash('password', PASSWORD_DEFAULT);
-          $insert = $db->prepare("INSERT INTO users (username, name, password, usertype, email, otp, reset_time) VALUES (?, ?, ?, ?, ?, 0, 0)");
-          if ($insert) {
-            $insert->bind_param('sssss', $username, $name, $initialPassword, $usertype, $email);
-            if ($insert->execute()) {
-              $userMessage = 'Account created. The local demo password is “password”.';
-              $otpEmail = $email;
-            } elseif ((int)$db->errno === 1062) {
-              $userMessage = 'username taken or email taken';
-              $userMessageType = 'danger';
-            } else {
-              error_log('Add User insert failed: ' . $db->error);
-              $userMessage = 'database error';
-              $userMessageType = 'danger';
-            }
-            $insert->close();
-          } else {
-            error_log('Add User insert prepare failed: ' . $db->error);
-            $userMessage = 'database error';
-            $userMessageType = 'danger';
-          }
-        }
-      }
-      $duplicate->close();
     }
   }
+}
+
+try {
+  $existingUsers = $supabase->select('users', array(
+    'select' => 'userid,username,name,email,usertype,auth_user_id',
+    'order' => 'userid.desc',
+    'limit' => '25',
+  ));
+} catch (Throwable $exception) {
+  error_log('Fetch users failed: ' . $exception->getMessage());
 }
 ?>
 
@@ -208,14 +183,25 @@ Email :
 
 <input type="submit"  name="adduser" value="Submit">        
 </form>
-<?php if ($otpEmail !== '') { ?>
-<script>
-(function () {
-  var request = new XMLHttpRequest();
-  request.open('GET', '../PHPMailer/index.php?email=' + encodeURIComponent(<?php echo json_encode($otpEmail); ?>), true);
-  request.send();
-})();
-</script>
+</div>
+<?php if (count($existingUsers) > 0) { ?>
+<div style="max-width:760px;margin:24px auto;background:#fff;color:#252a3a;padding:18px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.15);">
+  <h3 style="margin-top:0;color:#171b59;">Registered Users</h3>
+  <table class="table table-striped" style="width:100%;margin-bottom:0;">
+    <thead><tr><th>ID</th><th>Name</th><th>Username</th><th>Email</th><th>Role</th></tr></thead>
+    <tbody>
+    <?php foreach ($existingUsers as $u) { ?>
+      <tr>
+        <td><?php echo (int)$u['userid']; ?></td>
+        <td><?php echo htmlspecialchars($u['name'], ENT_QUOTES, 'UTF-8'); ?></td>
+        <td><?php echo htmlspecialchars($u['username'], ENT_QUOTES, 'UTF-8'); ?></td>
+        <td><?php echo htmlspecialchars($u['email'], ENT_QUOTES, 'UTF-8'); ?></td>
+        <td><?php echo htmlspecialchars($u['usertype'], ENT_QUOTES, 'UTF-8'); ?></td>
+      </tr>
+    <?php } ?>
+    </tbody>
+  </table>
+</div>
 <?php } ?>
 
 </body>

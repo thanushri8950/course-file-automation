@@ -1,13 +1,14 @@
 <?php
-if (session_status() !== PHP_SESSION_ACTIVE) session_start();
-
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-    header("Location:../login/index_login.php");
-    exit;
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
 }
+require_once __DIR__ . '/../db.php';
+sb_require_auth('admin', '../login/index_login.php');
 
-if (isset($_SESSION['is_admin'])) if ($_SESSION['is_admin']) $_SESSION['name'] = $_SESSION['admin_name'];
-$name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
+if (!empty($_SESSION['is_admin']) && !empty($_SESSION['admin_name'])) {
+    $_SESSION['name'] = $_SESSION['admin_name'];
+}
+$name = isset($_SESSION['name']) ? (string)$_SESSION['name'] : '';
 $adminCurrentPage = basename(isset($_SERVER['PHP_SELF']) ? $_SERVER['PHP_SELF'] : '');
 $adminHomeActive = $adminCurrentPage === 'index.php';
 $adminLecturerActive = in_array($adminCurrentPage, array('editable.php', 'faculty.php'), true);

@@ -1,20 +1,35 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-if(isset($_GET['del_paper_id']))
-{
-    $id = $_GET['del_paper_id'];
-    $qry = "DELETE FROM papers where id='$id' ";
-    mysqli_query($db, $qry);
+if (isset($_GET['del_paper_id'])) {
+    $delId = (int)$_GET['del_paper_id'];
+    if ($delId > 0) {
+        try {
+            $supabase->delete('papers', array(
+                'id' => 'eq.' . $delId,
+                'user_id' => 'eq.' . (int)$_SESSION['userid'],
+            ));
+        } catch (Throwable $exception) {
+            error_log('Delete paper failed: ' . $exception->getMessage());
+        }
+    }
 }
-// $email = $_POST['email'];
-$id = $_SESSION['userid'];
 
-$sql = "SELECT * FROM papers where user_id='$id' order by modified desc ";
-$res = mysqli_query($db, $sql);
+$id = (int)$_SESSION['userid'];
+$rows = array();
+try {
+    $rows = $supabase->select('papers', array(
+        'select' => 'id,type,modified',
+        'user_id' => 'eq.' . $id,
+        'order' => 'modified.desc',
+    ));
+} catch (Throwable $exception) {
+    error_log('List papers failed: ' . $exception->getMessage());
+}
 
+include('../header/header.php');
 ?>
 
 
@@ -85,14 +100,14 @@ $res = mysqli_query($db, $sql);
                     </thead>
                     <tbody>
                     <?php 
-                    while ($data = mysqli_fetch_assoc($res)) {
+                    foreach ($rows as $data) {
                     ?>
                     <tr>
-                        <td><?php echo $data['type']; ?></td>
-                        <td><?php echo $data['modified']; ?></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='paperview.php?paper_id=<?php echo $data['id'] ?>'">View</button></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='paper.php?paper_id=<?php echo $data['id'] ?>'">Edit</button></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_paper_id=<?php echo $data['id'] ?>'">Delete</button></td>
+                        <td><?php echo htmlspecialchars($data['type'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td><?php echo htmlspecialchars($data['modified'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='paperview.php?paper_id=<?php echo (int)$data['id'] ?>'">View</button></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='paper.php?paper_id=<?php echo (int)$data['id'] ?>'">Edit</button></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_paper_id=<?php echo (int)$data['id'] ?>'">Delete</button></td>
                     </tr>
                     <?php } ?>
                     </tbody>

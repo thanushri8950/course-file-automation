@@ -1,48 +1,50 @@
 <?php
-// session_start();
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-require("../db.php");
-include ("../header/header.php");
+$assignment = isset($_GET['assignment']) ? (string)$_GET['assignment'] : (isset($_POST['assignment']) ? (string)$_POST['assignment'] : '1');
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
+}
 
-if (isset($_GET['assignment'])) $assignment = $_GET['assignment'];
-else $assignment = $_POST['assignment'];
-
-// echo $assignment;
-
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
 $hasdata = 0;
-$qry = "SELECT rubrics from rubrics where sid='$sid' and assignment='$assignment' ";
-$res = mysqli_query($db, $qry);
-$row = mysqli_fetch_assoc($res);
-$num_rows = mysqli_num_rows($res);
-if($num_rows!=0) 
-{
-  $rubrics = $row['rubrics'];
-  $hasdata = 1;
+$num_rows = 0;
+$rubrics = '';
+try {
+    $row = $supabase->selectOne('rubrics', array(
+        'select' => 'rubrics',
+        'sid' => 'eq.' . $sid,
+        'assignment' => 'eq.' . $assignment,
+    ));
+    if ($row) {
+        $rubrics = (string)$row['rubrics'];
+        $hasdata = 1;
+        $num_rows = 1;
+    }
+} catch (Throwable $exception) {
+    error_log('Fetch rubrics failed: ' . $exception->getMessage());
 }
 
-if (isset($_POST['saverubrics']))
-{
-    $data = $_POST['data'];
-
-    if ($hasdata == 1)
-    {
-      $qry = "UPDATE rubrics set rubrics='$data' where sid='$sid' and assignment='$assignment' ";
-      mysqli_query($db, $qry);
+if (isset($_POST['saverubrics'])) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        $supabase->insert('rubrics', array(
+            'sid' => $sid,
+            'assignment' => $assignment,
+            'rubrics' => $data,
+        ), array('upsert' => true, 'on_conflict' => 'sid,assignment'));
+    } catch (Throwable $exception) {
+        error_log('Save rubrics failed: ' . $exception->getMessage());
     }
-    else
-    {
-      $qry = "INSERT INTO rubrics(sid, assignment, rubrics) VALUES ('$sid', '$assignment', '$data')";
-      mysqli_query($db, $qry);
-      // print_r($qry);
-      ?><script type="text/javascript">//console.log(<?php #echo $qry ?>);</script><?php
-    }
-
-    ?><script type="text/javascript">window.location.href="index.php?assignment=<?php echo $assignment?>";</script><?php
-
+    header('Location: index.php?assignment=' . rawurlencode($assignment));
+    exit;
 }
 
+include('../header/header.php');
 ?>
 
 <!DOCTYPE html>

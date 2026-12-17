@@ -1,52 +1,53 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-    $rid = isset($_GET['rid']) ? (int)$_GET['rid'] : 0;
-// if(isset($_GET['rid'])) 
-// {
-//     echo "get";
-// }
-// if(isset($_POST['rid'])) 
-// {
-//     $rid = $_POST['rid'];
-//     echo "post";
-// }
-
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-$hasdata = 0;
-$lookup = $db->prepare("SELECT remedial FROM remedial WHERE id = ? AND sid = ?");
-$lookup->bind_param('ii', $rid, $sid);
-$lookup->execute();
-$row = $lookup->get_result()->fetch_assoc();
-$lookup->close();
-$remedial = $row ? $row['remedial'] : '';
-if ($row) $hasdata = 1;
-
-if (isset($_POST['save_remedial']))
-{
-    $data = isset($_POST['data']) ? $_POST['data'] : '';
-
-    if ($hasdata == 1)
-    {
-      $save = $db->prepare("UPDATE remedial SET remedial = ? WHERE sid = ? AND id = ?");
-      $save->bind_param('sii', $data, $sid, $rid);
-    }
-    else
-    {
-        $save = $db->prepare("INSERT INTO remedial (sid, date, remedial) VALUES (?, CURDATE(), ?)");
-        $save->bind_param('is', $sid, $data);
-    }
-    $save->execute();
-    if (!$hasdata) $rid = (int)$db->insert_id;
-    $save->close();
-
-    ?><script type="text/javascript">window.location.href="remedial.php?rid=<?php echo $rid ?>";</script><?php
-
+$rid = isset($_GET['rid']) ? (int)$_GET['rid'] : 0;
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
 
+$hasdata = 0;
+$row = null;
+if ($rid > 0) {
+    try {
+        $row = $supabase->selectOne('remedial', array(
+            'select' => 'id,remedial',
+            'id' => 'eq.' . $rid,
+            'sid' => 'eq.' . $sid,
+        ));
+    } catch (Throwable $exception) {
+        $row = null;
+    }
+}
+$remedial = $row ? (string)$row['remedial'] : '';
+if ($row) $hasdata = 1;
+
+if (isset($_POST['save_remedial'])) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        if ($hasdata === 1) {
+            $supabase->update('remedial', array('id' => 'eq.' . $rid, 'sid' => 'eq.' . $sid), array('remedial' => $data));
+        } else {
+            $inserted = $supabase->insert('remedial', array(
+                'sid' => $sid,
+                'date' => gmdate('Y-m-d'),
+                'remedial' => $data,
+            ));
+            $rid = !empty($inserted[0]['id']) ? (int)$inserted[0]['id'] : $rid;
+        }
+    } catch (Throwable $exception) {
+        error_log('Save remedial failed: ' . $exception->getMessage());
+    }
+    header('Location: remedial.php?rid=' . $rid);
+    exit;
+}
+
+include('../header/header.php');
 ?>
 
 <!DOCTYPE html>
@@ -155,7 +156,7 @@ if (isset($_POST['save_remedial']))
         <!--<button onclick="myDeleteFunction()" class='btn'>Delete row</button>-->
     </div>
     <?php 
-      if ($row['remedial']!="") echo "<div id='store' align='center'>".$remedial."</div>";
+      if ($remedial !== '') echo "<div id='store' align='center'>".$remedial."</div>";
       else {
     ?>
     <div id="store">

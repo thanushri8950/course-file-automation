@@ -20,23 +20,6 @@ function assessment_required_components()
     return array('ia1', 'ia2', 'assignment', 'oaa', 'see', 'survey', 'mapping');
 }
 
-function assessment_component_directory()
-{
-    // Keep student workbooks outside the web document root. .htaccess is not
-    // honoured by PHP's built-in development server.
-    $configured = getenv('SJEC_ASSESSMENT_STORAGE');
-    $base = ($configured !== false && trim($configured) !== '')
-        ? rtrim($configured, DIRECTORY_SEPARATOR)
-        : rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'sjec-course-file-automation';
-    return $base . DIRECTORY_SEPARATOR . 'staging';
-}
-
-function assessment_component_filename($storedName)
-{
-    if (!preg_match('/^[a-f0-9]{32}\.(?:xls|xlsx)$/', (string)$storedName)) throw new RuntimeException('The staged workbook reference is invalid.');
-    return assessment_component_directory() . DIRECTORY_SEPARATOR . $storedName;
-}
-
 function assessment_parse_component($path, $slot)
 {
     $definitions = assessment_component_definitions();
@@ -47,20 +30,45 @@ function assessment_parse_component($path, $slot)
     return AssessmentComponentWorkbook::parseAssessment($path, $definition['code'], $definition['type']);
 }
 
-function assessment_parse_staged_component(array $file, $slot)
+function assessment_parse_staged_component(SupabaseClient $supabase, array $file, $slot)
 {
-    $path = assessment_component_filename($file['stored_name']);
-    if (!is_file($path) || !is_readable($path)) throw new RuntimeException('A saved ' . $slot . ' workbook is missing from private storage. Replace it before continuing.');
-    $actualHash = hash_file('sha256', $path);
-    if (!$actualHash || !hash_equals((string)$file['sha256'], $actualHash)) throw new RuntimeException('A saved ' . $slot . ' workbook failed its integrity check. Replace it before continuing.');
-    return assessment_parse_component($path, $slot);
+    $bucket = !empty($file['storage_bucket']) ? (string)$file['storage_bucket'] : 'assessment-workbooks';
+    $storagePath = isset($file['storage_path']) ? (string)$file['storage_path'] : '';
+    if ($storagePath === '') {
+        throw new RuntimeException('A saved ' . $slot . ' workbook is missing its Supabase Storage path. Replace it before continuing.');
+    }
+
+    $downloaded = $supabase->storageDownload($bucket, $storagePath);
+    $actualHash = hash('sha256', $downloaded['body']);
+    if (!$actualHash || !hash_equals((string)$file['sha256'], $actualHash)) {
+        throw new RuntimeException('A saved ' . $slot . ' workbook failed its integrity check. Replace it before continuing.');
+    }
+
+    $ext = strtolower(pathinfo((string)$file['stored_name'], PATHINFO_EXTENSION));
+    if (!in_array($ext, array('xls', 'xlsx'), true)) {
+        $ext = 'xlsx';
+    }
+    $tempFile = tempnam(sys_get_temp_dir(), 'sjec-sb-wb-');
+    if ($tempFile === false) {
+        throw new RuntimeException('Could not allocate temporary buffer for workbook parsing.');
+    }
+    $tempWithExt = $tempFile . '.' . $ext;
+    @unlink($tempFile);
+    file_put_contents($tempWithExt, $downloaded['body']);
+    try {
+        return assessment_parse_component($tempWithExt, $slot);
+    } finally {
+        if (is_file($tempWithExt)) {
+            @unlink($tempWithExt);
+        }
+    }
 }
 
-function assessment_merge_component_files(array $files)
+function assessment_merge_component_files(SupabaseClient $supabase, array $files)
 {
     $parts = array();
     foreach ($files as $slot => $file) {
-        $parts[$slot] = assessment_parse_staged_component($file, $slot);
+        $parts[$slot] = assessment_parse_staged_component($supabase, $file, $slot);
     }
     return AssessmentComponentWorkbook::combine($parts);
 }
@@ -69,32 +77,38 @@ function assessment_missing_components(array $files)
 {
     $missing = array();
     $definitions = assessment_component_definitions();
-    foreach (assessment_required_components() as $slot) if (!isset($files[$slot])) $missing[] = $definitions[$slot]['label'];
+    foreach (assessment_required_components() as $slot) {
+        if (!isset($files[$slot])) {
+            $missing[] = $definitions[$slot]['label'];
+        }
+    }
     return $missing;
 }
 
-function assessment_component_status(mysqli $db, $runId)
+function assessment_component_status(SupabaseClient $supabase, $runId)
 {
     $components = array();
-    $query = $db->prepare('SELECT component_code, original_name, stored_name, file_size, uploaded_at, sha256 FROM assessment_run_files WHERE run_id = ? ORDER BY component_code');
-    if (!$query) throw new RuntimeException('Could not load uploaded component status.');
     $runId = (int)$runId;
-    $query->bind_param('i', $runId);
-    if (!$query->execute()) throw new RuntimeException('Could not load uploaded component status.');
-    $result = $query->get_result();
+    $rows = $supabase->select('assessment_run_files', array(
+        'select' => 'id,component_code,original_name,stored_name,storage_bucket,storage_path,file_size,uploaded_at,sha256',
+        'run_id' => 'eq.' . $runId,
+        'order' => 'component_code.asc',
+    ));
     $slots = array('IA1' => 'ia1', 'IA2' => 'ia2', 'AGMT' => 'assignment', 'OAA' => 'oaa', 'SEE' => 'see', 'SURVEY' => 'survey', 'MAPPING' => 'mapping');
-    while ($row = $result->fetch_assoc()) {
-        if (isset($slots[$row['component_code']])) $components[$slots[$row['component_code']]] = $row;
+    foreach ($rows as $row) {
+        if (isset($slots[$row['component_code']])) {
+            $components[$slots[$row['component_code']]] = $row;
+        }
     }
-    $query->close();
     return $components;
 }
 
-function assessment_run_is_complete(mysqli $db, $runId)
+function assessment_run_is_complete(SupabaseClient $supabase, $runId)
 {
-    $query = $db->prepare("SELECT status FROM assessment_run_state WHERE run_id = ?");
-    if (!$query) return false;
-    $runId = (int)$runId; $query->bind_param('i', $runId); $query->execute();
-    $row = $query->get_result()->fetch_assoc(); $query->close();
+    $runId = (int)$runId;
+    $row = $supabase->selectOne('assessment_run_state', array(
+        'select' => 'status',
+        'run_id' => 'eq.' . $runId,
+    ));
     return $row && $row['status'] === 'complete';
 }

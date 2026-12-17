@@ -1,36 +1,58 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-// $email = $_POST['email'];
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-
-
-if (isset($_GET['create_roleplay']))
-{
-    $name = $_GET['create_roleplay'];
-    $sql = "INSERT into roleplay(`sid`, `modified`, `name`) values('$sid', '".date("Y-m-d")."', '$name') ";
-    mysqli_query($db, $sql);
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
-
-}
-if (isset($_GET['del_rid']))
-{
-    $rid = $_GET['del_rid'];
-
-    $sql = "DELETE from roleplay where id='$rid' ";
-    mysqli_query($db, $sql);
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
 
-// echo $id;
-$sql = "SELECT * FROM roleplay where sid='$sid' ";
-$res = mysqli_query($db, $sql);
+if (isset($_GET['create_roleplay'])) {
+    $name = trim((string)$_GET['create_roleplay']);
+    if ($name !== '') {
+        try {
+            $supabase->insert('roleplay', array(
+                'sid' => $sid,
+                'modified' => gmdate('Y-m-d'),
+                'name' => $name,
+                'data' => '',
+            ));
+        } catch (Throwable $exception) {
+            error_log('Create roleplay failed: ' . $exception->getMessage());
+        }
+    }
+    header('Location: index.php');
+    exit;
+}
 
+if (isset($_GET['del_rid'])) {
+    $rid = (int)$_GET['del_rid'];
+    if ($rid > 0) {
+        try {
+            $supabase->delete('roleplay', array('id' => 'eq.' . $rid, 'sid' => 'eq.' . $sid));
+        } catch (Throwable $exception) {
+            error_log('Delete roleplay failed: ' . $exception->getMessage());
+        }
+    }
+    header('Location: index.php');
+    exit;
+}
+
+$roleplays = array();
+try {
+    $roleplays = $supabase->select('roleplay', array(
+        'select' => 'id,modified,name',
+        'sid' => 'eq.' . $sid,
+        'order' => 'id.desc',
+    ));
+} catch (Throwable $exception) {
+    error_log('Fetch roleplay failed: ' . $exception->getMessage());
+}
+
+include('../header/header.php');
 ?>
 
 
@@ -129,13 +151,13 @@ $res = mysqli_query($db, $sql);
                     </thead>
                     <tbody>
                     <?php 
-                    while ($data = mysqli_fetch_assoc($res)) {
+                    foreach ($roleplays as $data) {
                     ?>
                     <tr>
-                        <td><?php echo $data['modified']; ?></td>
-                        <td><?php echo $data['name']; ?></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='roleplay.php?rid=<?php echo $data['id'] ?>'">View</button></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_rid=<?php echo $data['id'] ?>'">Delete</button></td>
+                        <td><?php echo htmlspecialchars($data['modified'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td><?php echo htmlspecialchars($data['name'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='roleplay.php?rid=<?php echo (int)$data['id'] ?>'">View</button></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_rid=<?php echo (int)$data['id'] ?>'">Delete</button></td>
                     </tr>
                     <?php } ?>
                     </tbody>

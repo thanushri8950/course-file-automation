@@ -1,47 +1,44 @@
 <?php
 session_start();
-require("../db.php");
+require_once __DIR__ . '/../db.php';
 
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-    header("Location:../login/index_login.php");
-    exit;
-}
+sb_require_auth('admin', '../login/index_login.php');
 
 if (empty($_SESSION['subject_faculty_csrf'])) {
     $_SESSION['subject_faculty_csrf'] = bin2hex(random_bytes(32));
 }
 
 $sid = isset($_POST['sid']) ? (int)$_POST['sid'] : (isset($_GET['sid']) ? (int)$_GET['sid'] : 0);
-$academicYear = isset($_POST['acyear']) ? trim($_POST['acyear']) : (isset($_GET['acyear']) ? trim($_GET['acyear']) : '');
+$academicYear = isset($_POST['acyear']) ? trim((string)$_POST['acyear']) : (isset($_GET['acyear']) ? trim((string)$_GET['acyear']) : '');
 $error = '';
 
 if ($sid <= 0) {
-    header('Location:editable.php');
+    header('Location: editable.php');
     exit;
 }
 
-$lookup = $db->prepare(
-    "SELECT s.sid, s.academic_year, s.subject_name, s.year, s.semester, s.section, s.fid, " .
-    "s.faculty_name, s.faculty_username, s.faculty_email, s.faculty_phone, " .
-    "u.username AS account_username " .
-    "FROM subjects s LEFT JOIN users u ON u.userid = s.fid WHERE s.sid = ?"
-);
-$lookup->bind_param('i', $sid);
-$lookup->execute();
-$course = $lookup->get_result()->fetch_assoc();
-$lookup->close();
+$course = null;
+try {
+    $course = $supabase->selectOne('subjects', array(
+        'select' => 'sid,academic_year,subject_name,year,semester,section,fid,faculty_name,faculty_username,faculty_email,faculty_phone,users!subjects_fid_fkey(username)',
+        'sid' => 'eq.' . $sid,
+    ));
+} catch (Throwable $exception) {
+    error_log('Faculty edit course lookup failed: ' . $exception->getMessage());
+}
 
 if (!$course) {
-    header('Location:editable.php' . ($academicYear !== '' ? '?' . http_build_query(array('acyear' => $academicYear, 'get' => 'Show')) : ''));
+    header('Location: editable.php' . ($academicYear !== '' ? '?' . http_build_query(array('acyear' => $academicYear, 'get' => 'Show')) : ''));
     exit;
 }
+$course['account_username'] = isset($course['users']['username']) ? (string)$course['users']['username'] : '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $facultyName = trim(isset($_POST['faculty_name']) ? $_POST['faculty_name'] : '');
-    $facultyUsername = trim(isset($_POST['faculty_username']) ? $_POST['faculty_username'] : '');
-    $facultyEmail = trim(isset($_POST['faculty_email']) ? $_POST['faculty_email'] : '');
-    $facultyPhone = trim(isset($_POST['faculty_phone']) ? $_POST['faculty_phone'] : '');
-    $token = isset($_POST['csrf_token']) ? $_POST['csrf_token'] : '';
+    $facultyName = trim(isset($_POST['faculty_name']) ? (string)$_POST['faculty_name'] : '');
+    $facultyUsername = trim(isset($_POST['faculty_username']) ? (string)$_POST['faculty_username'] : '');
+    $facultyEmail = trim(isset($_POST['faculty_email']) ? (string)$_POST['faculty_email'] : '');
+    $facultyPhone = trim(isset($_POST['faculty_phone']) ? (string)$_POST['faculty_phone'] : '');
+    $token = isset($_POST['csrf_token']) ? (string)$_POST['csrf_token'] : '';
 
     if (!hash_equals($_SESSION['subject_faculty_csrf'], $token)) {
         $error = 'This form expired. Refresh and try again.';
@@ -50,30 +47,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($facultyEmail !== '' && !filter_var($facultyEmail, FILTER_VALIDATE_EMAIL)) {
         $error = 'Enter a valid email address or leave the email blank.';
     } else {
-        $facultyId = (int)$course['fid'];
-        if ($facultyUsername !== '') {
-            $accountCheck = $db->prepare("SELECT userid FROM users WHERE username = ? AND usertype = 'faculty'");
-            $accountCheck->bind_param('s', $facultyUsername);
-            $accountCheck->execute();
-            $account = $accountCheck->get_result()->fetch_assoc();
-            $accountCheck->close();
-            if ($account) {
-                $facultyId = (int)$account['userid'];
+        try {
+            $facultyId = (int)$course['fid'];
+            if ($facultyUsername !== '') {
+                $account = $supabase->selectOne('users', array(
+                    'select' => 'userid',
+                    'username' => 'eq.' . $facultyUsername,
+                    'usertype' => 'eq.faculty',
+                ));
+                if ($account && !empty($account['userid'])) {
+                    $facultyId = (int)$account['userid'];
+                }
             }
+            $updated = $supabase->update('subjects', array('sid' => 'eq.' . $sid), array(
+                'fid' => $facultyId,
+                'faculty_name' => $facultyName,
+                'faculty_username' => $facultyUsername,
+                'faculty_email' => $facultyEmail,
+                'faculty_phone' => $facultyPhone,
+            ));
+            if ($updated) {
+                $_SESSION['subject_faculty_csrf'] = bin2hex(random_bytes(32));
+                $returnParams = array('acyear' => $academicYear !== '' ? $academicYear : $course['academic_year'], 'get' => 'Show', 'updated' => 1);
+                header('Location: editable.php?' . http_build_query($returnParams));
+                exit;
+            }
+            $error = 'Faculty details could not be saved.';
+        } catch (Throwable $exception) {
+            error_log('Faculty edit save failed: ' . $exception->getMessage());
+            $error = 'Faculty details could not be saved.';
         }
-
-        $update = $db->prepare("UPDATE subjects SET fid = ?, faculty_name = ?, faculty_username = ?, faculty_email = ?, faculty_phone = ? WHERE sid = ?");
-        $update->bind_param('issssi', $facultyId, $facultyName, $facultyUsername, $facultyEmail, $facultyPhone, $sid);
-        $saved = $update->execute();
-        $update->close();
-
-        if ($saved) {
-            $_SESSION['subject_faculty_csrf'] = bin2hex(random_bytes(32));
-            $returnParams = array('acyear' => $academicYear !== '' ? $academicYear : $course['academic_year'], 'get' => 'Show', 'updated' => 1);
-            header('Location:editable.php?' . http_build_query($returnParams));
-            exit;
-        }
-        $error = 'Faculty details could not be saved.';
     }
 }
 

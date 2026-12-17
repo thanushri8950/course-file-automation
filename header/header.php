@@ -1,17 +1,13 @@
 <?php
-// session_start();
 if (session_status() !== PHP_SESSION_ACTIVE) {
     session_start();
 }
-if (!isset($_SESSION['userid'])) {
-    header("Location:../login/index_login.php");
-    exit;
-}
-require("../db.php");
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-$name = isset($_SESSION['name']) ? $_SESSION['name'] : '';
+$name = isset($_SESSION['name']) ? (string)$_SESSION['name'] : '';
 $sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
-$status = ensure_course_status($db, $sid);
+$status = ensure_course_status($supabase, $sid);
 
 ?>
 		<script src="../js/jquery.min.js"></script>

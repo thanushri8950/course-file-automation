@@ -1,33 +1,44 @@
-<?php 
+<?php
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-require "../db.php";
-include ("../header/header.php");
-
-// $qry = "";
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-$rid = $_GET['rid'];
-
-if (isset($_POST['save_roleplay']))
-{
-    $data = $_POST['data'];
-
-	$qry = "UPDATE roleplay set data='$data' where id='$rid' ";
-	mysqli_query($db, $qry);
-
-    ?><script type="text/javascript">window.location.href="roleplay.php?rid=<?php echo $rid; ?>";</script><?php
-
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$rid = isset($_GET['rid']) ? (int)$_GET['rid'] : 0;
+$top_data = sb_verify_course_access($supabase, $sid);
+if (!$top_data) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
 
+if (isset($_POST['save_roleplay']) && $rid > 0) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        $supabase->update('roleplay', array('id' => 'eq.' . $rid, 'sid' => 'eq.' . $sid), array('data' => $data));
+    } catch (Throwable $exception) {
+        error_log('Save roleplay failed: ' . $exception->getMessage());
+    }
+    header('Location: roleplay.php?rid=' . $rid);
+    exit;
+}
 
-$qry = "SELECT * FROM subjects where sid='$sid' ";
-$res = mysqli_query($db, $qry);
-$top_data = mysqli_fetch_assoc($res);
+$data = array('modified' => gmdate('Y-m-d'), 'name' => '', 'data' => '');
+if ($rid > 0) {
+    try {
+        $row = $supabase->selectOne('roleplay', array(
+            'select' => 'id,modified,name,data',
+            'id' => 'eq.' . $rid,
+            'sid' => 'eq.' . $sid,
+        ));
+        if ($row) {
+            $data = $row;
+        }
+    } catch (Throwable $exception) {
+        error_log('Fetch roleplay failed: ' . $exception->getMessage());
+    }
+}
 
-$qry = "SELECT * FROM roleplay where id='$rid' ";
-$res = mysqli_query($db, $qry);
-$data = mysqli_fetch_assoc($res);
-
+include('../header/header.php');
 ?>
 
 <!DOCTYPE html>

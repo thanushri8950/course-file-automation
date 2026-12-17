@@ -1,47 +1,39 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-if(!isset($_SESSION['userid'])) 
-{
-    ?><script type="text/javascript">window.location.href="../login/index_login.php"</script><?php
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
 
-
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-$hasdata = 0;
-$qry = "SELECT data from content_beyond_syllabus where sid='$sid' ";
-$res = mysqli_query($db, $qry);
-$row = mysqli_fetch_assoc($res);
-$count = mysqli_num_rows($res);
-if($count) 
-{
-    $remedial = $row['data'];
-    $hasdata = 1;
-}
-// if (mysqli_num_rows($res)) 
-
-if (isset($_POST['save_cbs']))
-{
-    $data = $_POST['data'];
-
-    if ($hasdata == 1)
-    {
-      $qry = "UPDATE content_beyond_syllabus set data='$data' where sid='$sid' ";
-      mysqli_query($db, $qry);
+$count = 0;
+$remedial = '';
+try {
+    $row = $supabase->selectOne('content_beyond_syllabus', array('select' => 'data', 'sid' => 'eq.' . $sid));
+    if ($row) {
+        $remedial = (string)$row['data'];
+        $count = 1;
     }
-    else
-    {
-        $qry = "INSERT INTO content_beyond_syllabus VALUES ('$sid', '$data')";
-        mysqli_query($db, $qry);
-    }
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
-
+} catch (Throwable $exception) {
+    error_log('Fetch CBS failed: ' . $exception->getMessage());
 }
 
+if (isset($_POST['save_cbs'])) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        $supabase->insert('content_beyond_syllabus', array('sid' => $sid, 'data' => $data), array('upsert' => true, 'on_conflict' => 'sid'));
+    } catch (Throwable $exception) {
+        error_log('Save CBS failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php');
+    exit;
+}
+
+include('../header/header.php');
 ?>
 
 <!DOCTYPE html>

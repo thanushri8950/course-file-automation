@@ -1,25 +1,33 @@
 <?php
 session_start();
-require "../db.php";
+require_once __DIR__ . '/../db.php';
 
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-	header("Location:../login/index_login.php");
-	exit;
-}
+sb_require_auth('admin', '../login/index_login.php');
 
-ensure_all_course_statuses($db);
+ensure_all_course_statuses($supabase);
 $selectedYear = isset($_GET['acyear']) ? trim((string)$_GET['acyear']) : '';
-$res = null;
+$res = array();
+$ay = array();
 
-if ($selectedYear !== '') {
-	$query = $db->prepare("SELECT u.name AS account_name, s.*, COALESCE(NULLIF(s.faculty_name, ''), u.name) AS faculty_display_name, ss.* FROM users u INNER JOIN subjects s ON s.fid = u.userid INNER JOIN status ss ON s.sid = ss.sid WHERE s.academic_year = ? ORDER BY s.section");
-	$query->bind_param('s', $selectedYear);
-	$query->execute();
-	$res = $query->get_result();
-	$query->close();
+try {
+	$yearRows = $supabase->select('subjects', array('select' => 'academic_year', 'order' => 'academic_year.desc'));
+	$seenYears = array();
+	foreach ($yearRows as $yr) {
+		if (!empty($yr['academic_year']) && !isset($seenYears[$yr['academic_year']])) {
+			$seenYears[$yr['academic_year']] = true;
+			$ay[] = $yr['academic_year'];
+		}
+	}
+	if ($selectedYear !== '') {
+		$res = $supabase->select('subjects', array(
+			'select' => '*,users!subjects_fid_fkey(name),status(*)',
+			'academic_year' => 'eq.' . $selectedYear,
+			'order' => 'section.asc',
+		));
+	}
+} catch (Throwable $exception) {
+	error_log('Admin verify load failed: ' . $exception->getMessage());
 }
-
-$ay = mysqli_query($db, "SELECT DISTINCT academic_year FROM subjects ORDER BY academic_year DESC");
 
 function admin_review_h($value)
 {
@@ -55,8 +63,8 @@ include("../header/admin_header.php");
 			<label for="academic-year-select">Academic year</label>
 			<select id="academic-year-select" name="acyear" required onchange="this.form.submit()">
 				<option value="">Select academic year</option>
-				<?php while ($yearRow = mysqli_fetch_assoc($ay)) { ?>
-					<option value="<?php echo admin_review_h($yearRow['academic_year']); ?>" <?php echo $selectedYear === $yearRow['academic_year'] ? 'selected' : ''; ?>><?php echo admin_review_h($yearRow['academic_year']); ?></option>
+				<?php foreach ($ay as $ayValue) { ?>
+					<option value="<?php echo admin_review_h($ayValue); ?>" <?php echo $selectedYear === $ayValue ? 'selected' : ''; ?>><?php echo admin_review_h($ayValue); ?></option>
 				<?php } ?>
 			</select>
 		</div>
@@ -78,24 +86,28 @@ include("../header/admin_header.php");
 						<th>Mid</th><th>Tutorial</th><th>Quiz</th><th>Remedial</th><th>CO-PO</th><th>Notes</th>
 					</tr></thead>
 					<tbody>
-					<?php if ($res && mysqli_num_rows($res) > 0) { while ($row = mysqli_fetch_assoc($res)) { ?>
+					<?php if (count($res) > 0) { foreach ($res as $row) {
+						$accountName = isset($row['users']['name']) ? $row['users']['name'] : '';
+						$facultyDisplayName = trim((string)$row['faculty_name']) !== '' ? $row['faculty_name'] : $accountName;
+						$st = isset($row['status']) && is_array($row['status']) ? $row['status'] : array();
+					?>
 						<tr>
 							<td data-label="Year"><?php echo (int)$row['year']; ?></td>
 							<td data-label="Subject"><?php echo admin_review_h($row['subject_name']); ?></td>
 							<td data-label="Department"><?php echo admin_review_h($row['department']); ?></td>
 							<td data-label="Section / Branch"><?php echo admin_review_h($row['section']); ?></td>
-							<td data-label="Faculty name"><?php echo admin_review_h($row['faculty_display_name']); ?></td>
-							<td data-label="Individual timetable"><?php echo admin_review_status($row['individual_time_table']); ?></td>
-							<td data-label="Class timetable"><?php echo admin_review_status($row['class_time_table']); ?></td>
-							<td data-label="Course plan"><?php echo admin_review_status($row['course_plan']); ?></td>
-							<td data-label="Lesson plan"><?php echo admin_review_status($row['lesson_plan']); ?></td>
-							<td data-label="Assignment"><?php echo admin_review_status($row['assignment']); ?></td>
-							<td data-label="Mid"><?php echo admin_review_status($row['mid']); ?></td>
-							<td data-label="Tutorial"><?php echo admin_review_status($row['tutorial']); ?></td>
-							<td data-label="Quiz"><?php echo admin_review_status($row['quiz']); ?></td>
-							<td data-label="Remedial"><?php echo admin_review_status($row['remedial']); ?></td>
-							<td data-label="CO-PO"><?php echo admin_review_status($row['co_po']); ?></td>
-							<td data-label="Notes"><?php echo admin_review_status($row['notes']); ?></td>
+							<td data-label="Faculty name"><?php echo admin_review_h($facultyDisplayName); ?></td>
+							<td data-label="Individual timetable"><?php echo admin_review_status(isset($st['individual_time_table']) ? $st['individual_time_table'] : ''); ?></td>
+							<td data-label="Class timetable"><?php echo admin_review_status(isset($st['class_time_table']) ? $st['class_time_table'] : ''); ?></td>
+							<td data-label="Course plan"><?php echo admin_review_status(isset($st['course_plan']) ? $st['course_plan'] : ''); ?></td>
+							<td data-label="Lesson plan"><?php echo admin_review_status(isset($st['lesson_plan']) ? $st['lesson_plan'] : ''); ?></td>
+							<td data-label="Assignment"><?php echo admin_review_status(isset($st['assignment']) ? $st['assignment'] : ''); ?></td>
+							<td data-label="Mid"><?php echo admin_review_status(isset($st['mid']) ? $st['mid'] : ''); ?></td>
+							<td data-label="Tutorial"><?php echo admin_review_status(isset($st['tutorial']) ? $st['tutorial'] : ''); ?></td>
+							<td data-label="Quiz"><?php echo admin_review_status(isset($st['quiz']) ? $st['quiz'] : ''); ?></td>
+							<td data-label="Remedial"><?php echo admin_review_status(isset($st['remedial']) ? $st['remedial'] : ''); ?></td>
+							<td data-label="CO-PO"><?php echo admin_review_status(isset($st['co_po']) ? $st['co_po'] : ''); ?></td>
+							<td data-label="Notes"><?php echo admin_review_status(isset($st['notes']) ? $st['notes'] : ''); ?></td>
 						</tr>
 					<?php } } else { ?>
 						<tr><td colspan="16" class="sjc-review-no-results">No courses were found for this academic year.</td></tr>

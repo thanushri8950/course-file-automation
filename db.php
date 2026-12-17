@@ -1,79 +1,119 @@
 <?php
-// Use TCP explicitly so PHP does not depend on a MySQL socket path that can
-// differ between XAMPP and Homebrew installations.
-$dbHost = getenv('COURSEPLAN_DB_HOST') ?: '127.0.0.1';
-$dbUser = getenv('COURSEPLAN_DB_USER');
-$dbPassword = getenv('COURSEPLAN_DB_PASSWORD');
-$dbName = getenv('COURSEPLAN_DB_NAME');
-$dbPort = (int)(getenv('COURSEPLAN_DB_PORT') ?: 3306);
-if ($dbUser === false || $dbPassword === false || $dbName === false || $dbUser === '' || $dbName === '') {
-    error_log('SJEC Course File database credentials are missing from the process environment.');
+require_once __DIR__ . '/lib/SupabaseClient.php';
+
+try {
+    $supabase = SupabaseClient::fromEnv();
+} catch (Throwable $exception) {
+    error_log('SJEC Course File Supabase configuration error: ' . $exception->getMessage());
     http_response_code(503);
-    exit('Set COURSEPLAN_DB_USER, COURSEPLAN_DB_PASSWORD, and COURSEPLAN_DB_NAME in the PHP environment, then refresh.');
+    exit('Supabase configuration is missing. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in the environment or .env, then refresh.');
 }
 
-mysqli_report(MYSQLI_REPORT_OFF);
-$db = @mysqli_connect($dbHost, $dbUser, $dbPassword, $dbName, $dbPort);
-if (!$db) {
-    error_log('SJEC Course File database connection failed: ' . mysqli_connect_error());
-    http_response_code(503);
-    exit('The course database is unavailable. Check that MySQL is running and the COURSEPLAN_DB_* values are correct.');
+// Keep $db pointing to the SupabaseClient instance so shared includes have one handle.
+$db = $supabase;
+
+if (!function_exists('sb_token')) {
+function sb_token()
+{
+    if (session_status() === PHP_SESSION_ACTIVE && !empty($_SESSION['sb_access_token'])) {
+        return (string)$_SESSION['sb_access_token'];
+    }
+    return '';
 }
-if (!mysqli_set_charset($db, 'utf8mb4')) {
-    error_log('SJEC Course File could not set the database connection charset: ' . mysqli_error($db));
 }
 
-/**
- * Ensure a course has a status row before a page reads or updates its progress.
- * Older database dumps may contain subjects without matching status rows.
- */
+if (!function_exists('sb_require_auth')) {
+function sb_require_auth($requiredRole = null, $redirectPath = '../login/index_login.php')
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_start();
+    }
+    if (empty($_SESSION['userid']) || empty($_SESSION['sb_access_token'])) {
+        header('Location: ' . $redirectPath);
+        exit;
+    }
+    if ($requiredRole !== null && (!isset($_SESSION['usertype']) || $_SESSION['usertype'] !== $requiredRole)) {
+        header('Location: ' . $redirectPath);
+        exit;
+    }
+}
+}
+
+if (!function_exists('sb_verify_course_access')) {
+function sb_verify_course_access(SupabaseClient $supabase, $sid)
+{
+    $sid = (int)$sid;
+    if ($sid <= 0 || sb_token() === '') {
+        return null;
+    }
+    try {
+        // RLS on public.subjects restricts rows to admin or the owning faculty (fid = current_app_userid()).
+        return $supabase->selectOne('subjects', array(
+            'sid' => 'eq.' . $sid,
+            'select' => '*',
+        ));
+    } catch (Throwable $exception) {
+        error_log('Course access check failed: ' . $exception->getMessage());
+        return null;
+    }
+}
+}
+
+if (!function_exists('sb_mime_type_for_extension')) {
+function sb_mime_type_for_extension($extension)
+{
+    $map = array(
+        'pdf' => 'application/pdf',
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls' => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'xlsm' => 'application/vnd.ms-excel.sheet.macroEnabled.12',
+        'ppt' => 'application/vnd.ms-powerpoint',
+        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'gif' => 'image/gif',
+    );
+    $ext = strtolower((string)$extension);
+    return isset($map[$ext]) ? $map[$ext] : 'application/octet-stream';
+}
+}
+
 if (!function_exists('ensure_course_status')) {
-function ensure_course_status($db, $sid)
+function ensure_course_status(SupabaseClient $supabase, $sid)
 {
     $sid = (int)$sid;
     $columns = array(
         'individual_time_table', 'class_time_table', 'course_plan', 'lesson_plan',
         'assignment', 'mid', 'remedial', 'tutorial', 'quiz', 'co_po', 'notes'
     );
-
-    if ($sid <= 0) {
+    if ($sid <= 0 || sb_token() === '') {
         return array_fill_keys($columns, '');
     }
-
-    $insert = $db->prepare(
-        "INSERT IGNORE INTO status (sid, individual_time_table, class_time_table, course_plan, lesson_plan, assignment, mid, remedial, tutorial, quiz, co_po, notes) " .
-        "VALUES (?, '', '', '', '', '', '', '', '', '', '', '')"
-    );
-    if ($insert) {
-        $insert->bind_param('i', $sid);
-        $insert->execute();
-        $insert->close();
-    }
-
-    $query = $db->prepare("SELECT * FROM status WHERE sid = ?");
-    if ($query) {
-        $query->bind_param('i', $sid);
-        $query->execute();
-        $result = $query->get_result();
-        $status = $result ? $result->fetch_assoc() : null;
-        $query->close();
-        if ($status) {
-            return $status;
+    try {
+        $row = $supabase->rpc('ensure_course_status', array('p_sid' => $sid));
+        if (is_array($row) && isset($row['sid'])) {
+            return $row;
         }
+    } catch (Throwable $exception) {
+        error_log('ensure_course_status RPC failed: ' . $exception->getMessage());
     }
-
     return array_fill_keys($columns, '');
 }
 }
 
-/** Backfill status rows for the admin report, which displays every course. */
 if (!function_exists('ensure_all_course_statuses')) {
-function ensure_all_course_statuses($db)
+function ensure_all_course_statuses(SupabaseClient $supabase)
 {
-    $db->query(
-        "INSERT IGNORE INTO status (sid, individual_time_table, class_time_table, course_plan, lesson_plan, assignment, mid, remedial, tutorial, quiz, co_po, notes) " .
-        "SELECT sid, '', '', '', '', '', '', '', '', '', '', '' FROM subjects"
-    );
+    if (sb_token() === '') {
+        return;
+    }
+    try {
+        $supabase->rpc('ensure_all_course_statuses', array());
+    } catch (Throwable $exception) {
+        error_log('ensure_all_course_statuses RPC failed: ' . $exception->getMessage());
+    }
 }
 }
-?>

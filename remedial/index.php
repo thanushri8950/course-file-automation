@@ -1,59 +1,68 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-// $email = $_POST['email'];
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-
-
-if (isset($_GET['create']))
-{
-    $insert = $db->prepare("INSERT INTO remedial (sid, date, remedial) VALUES (?, CURDATE(), '')");
-    $insert->bind_param('i', $sid);
-    $insert->execute();
-    $insert->close();
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
-
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
-if (isset($_GET['del_rid']))
-{
+
+if (isset($_GET['create'])) {
+    try {
+        $supabase->insert('remedial', array(
+            'sid' => $sid,
+            'date' => gmdate('Y-m-d'),
+            'remedial' => '',
+        ));
+    } catch (Throwable $exception) {
+        error_log('Create remedial failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php');
+    exit;
+}
+
+if (isset($_GET['del_rid'])) {
     $rid = (int)$_GET['del_rid'];
-    $delete = $db->prepare("DELETE FROM remedial WHERE id = ? AND sid = ?");
-    $delete->bind_param('ii', $rid, $sid);
-    $delete->execute();
-    $delete->close();
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
+    if ($rid > 0) {
+        try {
+            $supabase->delete('remedial', array('id' => 'eq.' . $rid, 'sid' => 'eq.' . $sid));
+        } catch (Throwable $exception) {
+            error_log('Delete remedial failed: ' . $exception->getMessage());
+        }
+    }
+    header('Location: index.php');
+    exit;
 }
 
-// echo $id;
-$sql = "SELECT * FROM remedial where sid='$sid' ";
-$res = mysqli_query($db, $sql);
-
-
-// Send to Admin
-$qry = "SELECT remedial from status where sid='$sid' ";
-$sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['remedial'];
-
-if (isset($_GET['send']))
-{
-    $value = $sta;
-    if(substr($sta, 0, 5) != "_req_") $value = "_req_".$value;
-    else $value = substr($sta, 5);
-    
-    $qry = "UPDATE status set remedial='$value' where sid='$sid' ";
-    mysqli_query($db,$qry);
-    // echo $qry;
-    
-    ?><script type="text/javascript">window.location.href="index.php"</script><?php
+$remedials = array();
+try {
+    $remedials = $supabase->select('remedial', array(
+        'select' => 'id,date',
+        'sid' => 'eq.' . $sid,
+        'order' => 'id.desc',
+    ));
+} catch (Throwable $exception) {
+    error_log('Fetch remedial failed: ' . $exception->getMessage());
 }
-// End
 
+$statusRow = ensure_course_status($supabase, $sid);
+$sta = isset($statusRow['remedial']) ? (string)$statusRow['remedial'] : '';
 
+if (isset($_GET['send'])) {
+    $value = (substr($sta, 0, 5) !== '_req_') ? ('_req_' . $sta) : substr($sta, 5);
+    try {
+        $supabase->update('status', array('sid' => 'eq.' . $sid), array('remedial' => $value));
+    } catch (Throwable $exception) {
+        error_log('Remedial status update failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php');
+    exit;
+}
 
+include('../header/header.php');
 ?>
 
 
@@ -150,13 +159,12 @@ if (isset($_GET['send']))
                     </thead>
                     <tbody>
                     <?php 
-                    while ($data = mysqli_fetch_assoc($res)) {
+                    foreach ($remedials as $data) {
                     ?>
                     <tr>
-                        <td><?php echo $data['date']; ?></td>
-                        <!-- <td><?php echo $data['modified']; ?></td> -->
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='remedial.php?rid=<?php echo $data['id'] ?>'">View</button></td>
-                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_rid=<?php echo $data['id'] ?>'">Delete</button></td>
+                        <td><?php echo htmlspecialchars($data['date'], ENT_QUOTES, 'UTF-8'); ?></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='remedial.php?rid=<?php echo (int)$data['id'] ?>'">View</button></td>
+                        <td style="padding-left: 0;padding-right: 0;"><button onclick="document.location.href='index.php?del_rid=<?php echo (int)$data['id'] ?>'">Delete</button></td>
                     </tr>
                     <?php } ?>
                     </tbody>
