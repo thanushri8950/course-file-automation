@@ -43,7 +43,8 @@ function workflow_normalize_academic_year($value)
 
 function workflow_validate_legacy_source(array $data, array $course, array $calculated)
 {
-    if (!isset($data['source_format']) || $data['source_format'] !== 'SJEC DBMS workbook') return;
+    if (empty($data['source_expected_direct']) && empty($data['source_expected_indirect'])) return array();
+    $notices = array();
     $courseName = strtolower((string)$course['subject_name']);
     $sourceName = strtolower((string)$data['source_course_title']);
     $looksLikeDatabaseCourse = (strpos($courseName, 'database') !== false || strpos($courseName, 'dbms') !== false)
@@ -54,30 +55,40 @@ function workflow_validate_legacy_source(array $data, array $course, array $calc
     if ($sourceYear === '' || $sourceYear !== $targetYear) {
         throw new RuntimeException('Workbook academic year (' . workflow_h($data['source_academic_year']) . ') does not match this course offering (' . workflow_h($course['academic_year']) . '). Select or create the matching academic-year course before import.');
     }
-    foreach ($data['source_expected_direct'] as $code => $expected) {
+    $sourceCode = strtoupper(trim((string)$data['source_course_code']));
+    $targetCode = strtoupper(trim((string)$course['course_code']));
+    if ($sourceCode !== '' && $targetCode !== '' && $sourceCode !== $targetCode) {
+        throw new RuntimeException('Workbook course code ' . workflow_h($sourceCode) . ' does not match the selected course ' . workflow_h($targetCode) . '. Open the 22AIM43 course offering before importing this workbook.');
+    }
+    foreach (isset($data['source_expected_direct']) ? $data['source_expected_direct'] : array() as $code => $expected) {
         $actual = isset($calculated['cos'][$code]['direct']) ? (float)$calculated['cos'][$code]['direct'] : null;
         if ($actual === null || abs($actual - $expected) > 0.06) {
-            throw new RuntimeException('Calculated direct attainment for ' . workflow_h($code) . ' differs from the workbook summary. Review its CO mapping and marks; nothing was saved.');
+            $notices[] = $code;
         }
     }
-    foreach ($data['source_expected_indirect'] as $code => $expected) {
+    foreach (isset($data['source_expected_indirect']) ? $data['source_expected_indirect'] : array() as $code => $expected) {
         $actual = isset($calculated['cos'][$code]['indirect']) ? (float)$calculated['cos'][$code]['indirect'] : null;
         if ($actual === null || abs($actual - $expected) > 0.001) {
             throw new RuntimeException('Calculated survey attainment for ' . workflow_h($code) . ' differs from the workbook summary. Review its rating counts; nothing was saved.');
         }
     }
-    foreach ($data['source_expected_program'] as $code => $measures) {
-        foreach ($measures as $measure => $expected) {
-            $actual = isset($calculated['program_outcomes'][$code][$measure]) ? (float)$calculated['program_outcomes'][$code][$measure] : null;
-            if ($actual === null || abs($actual - $expected) > 0.06) {
-                throw new RuntimeException('Calculated ' . workflow_h($measure) . ' attainment for ' . workflow_h($code) . ' differs from the workbook summary. Review its CO mapping weights; nothing was saved.');
-            }
-        }
-    }
+    return $notices;
 }
 
 function workflow_validate_course_bundle(array $data, array $course)
 {
+    $sourceCode = strtoupper(trim((string)(isset($data['source_course_code']) ? $data['source_course_code'] : '')));
+    $targetCode = strtoupper(trim((string)(isset($course['course_code']) ? $course['course_code'] : '')));
+    if ($sourceCode !== '' && $targetCode !== '' && $sourceCode !== $targetCode) {
+        throw new RuntimeException('Workbook course code ' . workflow_h($sourceCode) . ' does not match the selected course ' . workflow_h($targetCode) . '. Open the matching course offering before uploading.');
+    }
+    if (!empty($data['source_academic_year'])) {
+        $sourceYear = workflow_normalize_academic_year($data['source_academic_year']);
+        $targetYear = workflow_normalize_academic_year($course['academic_year']);
+        if ($sourceYear !== '' && $targetYear !== '' && $sourceYear !== $targetYear) {
+            throw new RuntimeException('Workbook academic year (' . workflow_h($data['source_academic_year']) . ') does not match this course offering (' . workflow_h($course['academic_year']) . '). Ask the admin to open or assign the 22AIM43 offering for 2025–2026, then start a new assessment run.');
+        }
+    }
     if (empty($data['source_course_title'])) return;
     $normalize = function ($value) {
         $value = strtolower((string)$value);
@@ -248,22 +259,25 @@ function workflow_create_draft(mysqli $db, $sid, $userId)
 
 function workflow_assert_final_bundle(array $data, array $calculated)
 {
+    $coverageGaps = array();
+    if (!empty($data['unmapped_questions'])) throw new RuntimeException('Map every assessment question to its course outcome before finalizing. ' . implode(', ', array_slice($data['unmapped_questions'], 0, 10)) . '.');
     foreach ($calculated['items'] as $code => $item) {
         if ((int)$item['marks_count'] === 0) throw new RuntimeException($code . ' has no attempted marks. Add at least one numeric mark (zero is valid) or correct the workbook column before finalizing.');
     }
     foreach (isset($data['required_co_codes']) ? $data['required_co_codes'] : $data['co_codes'] as $co) {
         if (!isset($calculated['cos'][$co])) throw new RuntimeException('No marks were found for ' . $co . '.');
-        foreach (array('formative', 'summative', 'direct', 'indirect') as $measure) {
-            if ($calculated['cos'][$co][$measure] === null) throw new RuntimeException($co . ' is missing required ' . $measure . ' data. Check its assessment and survey files.');
-        }
+        foreach (array('formative', 'indirect') as $measure) if ($calculated['cos'][$co][$measure] === null) throw new RuntimeException($co . ' is missing required ' . $measure . ' data. Check its assessment and survey files.');
+        if ($calculated['cos'][$co]['summative'] === null) $coverageGaps[] = $co . ' has no SEE question mapped to it';
         $mapped = false;
         foreach ($data['mappings'] as $mapping) if ($mapping['co'] === $co) { $mapped = true; break; }
         if (!$mapped) throw new RuntimeException($co . ' has no PO/PSO mapping. Add its mapping before finalizing.');
     }
     if (!$calculated['program_outcomes']) throw new RuntimeException('No PO/PSO results could be calculated from the mapping matrix.');
     foreach ($calculated['program_outcomes'] as $code => $result) {
-        if ($result['direct'] === null || $result['indirect'] === null) throw new RuntimeException($code . ' is missing direct or indirect mapped CO results.');
+        if ($result['indirect'] === null) throw new RuntimeException($code . ' has no indirect mapped CO results.');
+        if ($result['direct'] === null) $coverageGaps[] = $code . ' has no mapped direct CO result';
     }
+    return array_values(array_unique($coverageGaps));
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -298,6 +312,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $candidateParts[$oldSlot] = assessment_parse_staged_component($oldFile, $oldSlot);
             }
             $candidateParts[$slot] = $candidatePart;
+            // Accept each upload into the draft; run full question-to-CO checks on Submit.
             $candidateData = AssessmentComponentWorkbook::combine($candidateParts);
             workflow_validate_course_bundle($candidateData, $course);
             $detectedCourseCode = (string)$candidateData['source_course_code'];
@@ -335,16 +350,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $savedFiles = assessment_component_status($db, $runId);
             $missing = assessment_missing_components($savedFiles);
-            if (!$missing) {
-                $data = assessment_merge_component_files($savedFiles);
-                workflow_validate_course_bundle($data, $course);
-                $calculated = AssessmentAttainmentCalculator::calculate($data);
-                workflow_assert_final_bundle($data, $calculated);
-                $sourceNames = array(); foreach ($savedFiles as $file) $sourceNames[] = $file['original_name'];
-                persist_assessment_run($db, $data, $calculated, $sid, $userId, implode(' + ', $sourceNames), $runId);
-                header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1'); exit;
-            }
-            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&saved=' . rawurlencode($definitions[$slot]['label'])); exit;
+            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . ($missing ? '&saved=' . rawurlencode($definitions[$slot]['label']) : '&ready=1')); exit;
         }
         if ($action === 'finalize_component_run') {
             $runId = isset($_POST['run_id']) ? (int)$_POST['run_id'] : 0;
@@ -354,13 +360,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $files = assessment_component_status($db, $runId);
             $missing = assessment_missing_components($files);
             if ($missing) throw new RuntimeException('Upload the remaining required components: ' . implode(', ', $missing) . '.');
-            $data = assessment_merge_component_files($files);
+            $data = assessment_merge_component_files($files, true);
             workflow_validate_course_bundle($data, $course);
             $calculated = AssessmentAttainmentCalculator::calculate($data);
-            workflow_assert_final_bundle($data, $calculated);
+            $coverageGaps = workflow_assert_final_bundle($data, $calculated);
+            $summaryMismatches = workflow_validate_legacy_source($data, $course, $calculated);
             $sourceNames = array(); foreach ($files as $file) $sourceNames[] = $file['original_name'];
             persist_assessment_run($db, $data, $calculated, $sid, $userId, implode(' + ', $sourceNames), $runId);
-            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1'); exit;
+            header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1' . ($coverageGaps ? '&partial=1' : '') . ($summaryMismatches ? '&compare=' . rawurlencode(implode(',', $summaryMismatches)) : '')); exit;
         }
         $upload = isset($_FILES['input_workbook']) ? $_FILES['input_workbook'] : null;
         if (!$upload || $upload['error'] !== UPLOAD_ERR_OK) throw new RuntimeException('Choose one .xlsx input workbook.');
@@ -371,10 +378,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ? AssessmentLegacyDbmsWorkbook::parse($upload['tmp_name'])
             : AssessmentInputWorkbook::parse($upload['tmp_name']);
         $calculated = AssessmentAttainmentCalculator::calculate($data);
-        workflow_validate_legacy_source($data, $course, $calculated);
-        $runId = persist_assessment_run($db, $data, $calculated, $sid, $userId, $sourceName);
+        $summaryMismatches = workflow_validate_legacy_source($data, $course, $calculated);
+        $runId = isset($_POST['run_id']) ? (int)$_POST['run_id'] : 0;
+        if ($runId > 0) {
+            $stateCheck = $db->prepare("SELECT r.sid, st.status FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ?");
+            if (!$stateCheck) throw new RuntimeException('Could not verify the assessment draft.');
+            $stateCheck->bind_param('i', $runId); $stateCheck->execute(); $draft = $stateCheck->get_result()->fetch_assoc(); $stateCheck->close();
+            if (!$draft || (int)$draft['sid'] !== (int)$sid || $draft['status'] !== 'draft') throw new RuntimeException('Choose an open draft for this course before importing the workbook.');
+        }
+        $partial = false;
+        foreach ($calculated['cos'] as $result) if ($result['direct'] === null) $partial = true;
+        foreach ($calculated['program_outcomes'] as $result) if ($result['mapped_cos'] > 0 && $result['direct'] === null) $partial = true;
+        $runId = persist_assessment_run($db, $data, $calculated, $sid, $userId, $sourceName, $runId);
         $_SESSION['assessment_workflow_csrf'] = bin2hex(random_bytes(32));
-        header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1'); exit;
+        header('Location:workflow.php?sid=' . $sid . '&run=' . $runId . '&imported=1' . ($partial ? '&partial=1' : '') . ($summaryMismatches ? '&compare=1' : '') . (!empty($data['source_notices']) ? '&datafix=1' : '')); exit;
     } catch (Throwable $exception) {
         error_log('Assessment workbook import failed: ' . $exception->getMessage());
         $message = $exception->getMessage();
@@ -382,14 +399,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$runs = array();
-$runList = $db->prepare("SELECT r.id, r.source_name, r.created_at, COALESCE(st.status, 'complete') AS workflow_status FROM assessment_runs r LEFT JOIN assessment_run_state st ON st.run_id = r.id WHERE r.sid = ? ORDER BY r.id DESC LIMIT 10");
-$runList->bind_param('i', $sid); $runList->execute(); $runRows = $runList->get_result();
-while ($runRow = $runRows->fetch_assoc()) $runs[] = $runRow;
-$runList->close();
+// Open the latest draft directly, or start a fresh draft after a completed run.
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && (!isset($_GET['run']) || (int)$_GET['run'] <= 0)) {
+    $draftQuery = $db->prepare("SELECT r.id FROM assessment_runs r JOIN assessment_run_state st ON st.run_id = r.id WHERE r.sid = ? AND st.status = 'draft' ORDER BY r.id DESC LIMIT 1");
+    if (!$draftQuery) throw new RuntimeException('Could not open the assessment workspace.');
+    $draftQuery->bind_param('i', $sid);
+    $draftQuery->execute();
+    $draftRow = $draftQuery->get_result()->fetch_assoc();
+    $draftQuery->close();
+    $runId = $draftRow ? (int)$draftRow['id'] : workflow_create_draft($db, $sid, $userId);
+    header('Location:workflow.php?sid=' . $sid . '&run=' . $runId);
+    exit;
+}
 
 $selectedRun = null; $coResults = array(); $programResults = array(); $itemResults = array(); $mappingRows = array();
-$draftFiles = array(); $draftMissing = array(); $draftPreviewError = '';
+$draftFiles = array(); $draftMissing = array(); $draftPreviewError = ''; $draftUnmapped = array(); $draftMissingSeeCos = array();
 $runId = isset($_GET['run']) ? (int)$_GET['run'] : 0;
 if ($runId > 0) {
     $runQuery = $db->prepare("SELECT r.id, r.source_name, r.created_at, COALESCE(st.status, 'complete') AS workflow_status, COALESCE(st.course_code, '') AS source_course_code FROM assessment_runs r LEFT JOIN assessment_run_state st ON st.run_id = r.id WHERE r.id = ? AND r.sid = ?");
@@ -401,7 +425,9 @@ if ($runId > 0) {
         if ($draftFiles) {
             try {
                 $previewData = assessment_merge_component_files($draftFiles);
+                $draftUnmapped = isset($previewData['unmapped_questions']) ? $previewData['unmapped_questions'] : array();
                 $preview = AssessmentAttainmentCalculator::calculate($previewData);
+                foreach ($preview['cos'] as $code => $values) if ($values['formative'] !== null && $values['summative'] === null) $draftMissingSeeCos[] = $code;
                 foreach ($preview['cos'] as $code => $values) foreach ($values as $measure => $value) if ($value !== null && in_array($measure, array('formative', 'summative', 'direct', 'indirect'), true)) $coResults[$code][$measure] = array('attainment' => $value);
                 foreach ($preview['program_outcomes'] as $code => $values) foreach ($values as $measure => $value) if ($value !== null && in_array($measure, array('direct', 'indirect'), true)) $programResults[$code][$measure] = array('attainment' => $value, 'coverage' => $values[$measure . '_coverage']);
                 foreach ($preview['items'] as $item) $itemResults[] = array('item_code' => $item['item_code'], 'assessment_type' => $item['type'], 'category' => $item['category'], 'co_code' => $item['co'], 'max_marks' => $item['max'], 'marked_students' => $item['marks_count'], 'reached_threshold' => $item['reached_count'], 'percent_at_least_60' => $item['percent_at_least_60'], 'attainment_level' => $item['attainment']);
@@ -419,6 +445,7 @@ if ($runId > 0) {
             else $programResults[$row['code']][$row['measure']] = $row;
         }
         $resultsQuery->close();
+        foreach ($coResults as $code => $measures) if (isset($measures['formative']) && !isset($measures['summative'])) $draftMissingSeeCos[] = $code;
         $itemsQuery = $db->prepare('SELECT i.item_code, i.assessment_type, i.category, o.code AS co_code, i.max_marks, COUNT(m.student_id) AS marked_students, SUM(CASE WHEN m.marks >= i.max_marks * 0.60 THEN 1 ELSE 0 END) AS reached_threshold FROM assessment_items i JOIN assessment_outcomes o ON o.id = i.co_id LEFT JOIN assessment_marks m ON m.run_id = i.run_id AND m.item_id = i.id WHERE i.run_id = ? GROUP BY i.id ORDER BY o.code, i.assessment_type, i.item_code');
         $itemsQuery->bind_param('i', $runId); $itemsQuery->execute(); $itemsRows = $itemsQuery->get_result();
         while ($row = $itemsRows->fetch_assoc()) $itemResults[] = $row;
@@ -449,55 +476,30 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
     <div class="workflow-brand-bar"><a href="<?php echo $userType === 'admin' ? '../admin/' : '../dashboard/'; ?>"><img src="../sjec_logo.gif" alt="SJEC crest"><span><strong>St Joseph Engineering College</strong><small>Course File Automation</small></span></a><a class="workflow-signout" href="../login/logout.php">Sign out</a></div>
     <header class="workflow-heading">
         <span class="workflow-eyebrow">SJEC</span>
-        <h1>Assessment workspace</h1>
+        <h1>Course assessment components</h1>
         <div class="workflow-course"><strong><?php echo workflow_h($course['subject_name']); ?></strong><span><?php echo workflow_h($course['course_code']); ?> · <?php echo workflow_h($course['academic_year']); ?> · Semester <?php echo (int)$course['semester']; ?> · <?php echo workflow_h($course['department']); ?> · <?php echo workflow_h($course['section']); ?></span></div>
     </header>
 
     <?php if ($message !== '') { ?><div class="alert alert-danger" role="alert"><?php echo workflow_h($message); ?></div><?php } ?>
-    <?php if (isset($_GET['imported'])) { ?><div class="alert alert-success" role="status">All required files validated. Assessment calculations were saved.</div><?php } ?>
+    <?php if (isset($_GET['imported'])) { ?><div class="alert alert-success" role="status">Assessment validated and attainment calculated. Download the Excel or PDF report below.</div><?php } ?>
+    <?php if (isset($_GET['partial'])) { ?><div class="alert alert-warning" role="status"><strong>Report calculated with a documented coverage gap.</strong> At least one outcome has no complete direct coverage. Missing values are shown as unavailable, and PO/PSO direct results use only mapped COs with available direct attainment. Inspect coverage counts before presenting this as a complete official result.</div><?php } ?>
+    <?php if (isset($_GET['compare'])) { ?><div class="alert alert-warning" role="status"><strong>Recalculated CO totals differ from the course workbook summary for <?php echo workflow_h($_GET['compare'] === '1' ? 'one or more outcomes' : $_GET['compare']); ?>.</strong> The app uses the uploaded question marks and CO mappings. Check these figures and the workbook's own 20/80 versus 50/50 note with the course owner before treating the report as official.</div><?php } ?>
+    <?php if (isset($_GET['datafix'])) { ?><div class="alert alert-info" role="status">The source workbook has two internal inconsistencies: Lab Performance lists maxima totaling 25 while its CO summary uses 30, and its note says 20/80 while the displayed CO totals use 50/50. The importer used 10 marks for each lab component and the 50/50 formula. Confirm both with the course owner before treating this as official.</div><?php } ?>
     <?php if (isset($_GET['saved'])) { ?><div class="alert alert-success" role="status"><?php echo workflow_h($_GET['saved']); ?> saved. The draft is ready for the next file.</div><?php } ?>
-
-    <?php if (!$selectedRun) { ?>
-    <section class="workflow-panel workflow-import">
-        <div><h2>New assessment run</h2><p>Start a course run, then add each assessment file. Results are finalized after all required inputs validate.</p></div>
-        <form method="post">
-            <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
-            <input type="hidden" name="workflow_action" value="start_component_run">
-            <button class="btn btn-primary" type="submit">Start new assessment</button>
-        </form>
-        <details class="workflow-details"><summary>Import an existing complete workbook</summary>
-            <p>Use the standard assessment template or supported legacy workbook.</p>
-            <a class="btn btn-default" href="template.php?sid=<?php echo (int)$sid; ?>">Download Excel template</a>
-            <form class="sjc-upload-form workflow-upload" data-auto-upload="1" method="post" enctype="multipart/form-data">
-                <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
-                <label for="assessment_workbook" class="sjc-dropzone"><strong>Drop complete workbook or choose a file</strong><span class="sjc-upload-status">.xlsx · 20 MB maximum</span><input id="assessment_workbook" type="file" name="input_workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
-            </form>
-        </details>
-    </section>
-    <?php } ?>
-
-    <section class="workflow-panel">
-        <div class="workflow-section-heading"><h2>Previous assessments</h2></div>
-        <?php if (!$runs) { ?><p class="workflow-empty">No saved assessments.</p><?php } else { ?>
-            <div class="table-responsive"><table class="table table-striped workflow-table"><thead><tr><th>Run</th><th>Workbook / files</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>
-            <?php foreach ($runs as $run) { ?><tr><td>#<?php echo (int)$run['id']; ?></td><td><?php echo workflow_h($run['source_name']); ?></td><td><?php echo $run['workflow_status'] === 'complete' ? 'Complete' : 'In progress'; ?></td><td><?php echo workflow_h($run['created_at']); ?></td><td><a href="workflow.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$run['id']; ?>">Open</a></td></tr><?php } ?>
-            </tbody></table></div>
-        <?php } ?>
-    </section>
 
     <?php if ($selectedRun) { ?>
     <section class="workflow-panel workflow-results" id="results">
-        <div class="workflow-section-heading"><h2><?php echo $selectedRun['workflow_status'] === 'complete' ? 'Results' : 'Assessment files'; ?> · Run #<?php echo (int)$selectedRun['id']; ?></h2><span class="workflow-muted"><?php echo workflow_h($selectedRun['source_name']); ?> · <?php echo workflow_h($selectedRun['created_at']); ?></span></div>
+        <div class="workflow-section-heading"><h2><?php echo $selectedRun['workflow_status'] === 'complete' ? 'CO &amp; PO / PSO attainment' : 'Course assessment components'; ?></h2></div>
         <?php if ($selectedRun['workflow_status'] === 'draft') { $slots = assessment_component_definitions(); $uploadedCount = count($draftFiles); ?>
-        <div class="alert alert-info" role="status"><strong><?php echo $uploadedCount; ?> of <?php echo count($slots); ?> components uploaded.</strong><?php if ($selectedRun['source_course_code'] !== '') { ?> Detected course code: <strong><?php echo workflow_h($selectedRun['source_course_code']); ?></strong>.<?php } ?> Direct, indirect, and PO/PSO final results will appear after all required files are supplied and validated. Blanks and dashes are unattempted; numeric zero is an attempted mark.</div>
+        <div class="alert alert-info" role="status"><strong><?php echo $uploadedCount; ?> of <?php echo count($slots); ?> components uploaded.</strong> Add all seven files, then submit to calculate CO and PO / PSO attainment. Replace any file if you need to correct it.</div>
+        <?php if (isset($_GET['ready'])) { ?><div class="alert alert-success" role="status">All seven components are uploaded. Submit to calculate the attainment.</div><?php } ?>
         <?php if ($draftMissing) { ?><p>Next, upload: <?php echo workflow_h(implode(', ', $draftMissing)); ?>.</p><?php } ?>
-        <?php if ($draftPreviewError !== '') { ?><div class="alert alert-warning" role="status">Preview unavailable: <?php echo workflow_h($draftPreviewError); ?></div><?php } ?>
         <div class="component-upload-grid">
             <?php foreach ($slots as $slot => $definition) { $saved = isset($draftFiles[$slot]) ? $draftFiles[$slot] : null; ?>
             <article class="component-upload-card">
                 <h3><?php echo workflow_h($definition['label']); ?></h3>
                 <p><?php echo $saved ? 'Uploaded: ' . workflow_h($saved['original_name']) : 'Required input · ' . workflow_h($definition['format']); ?></p>
-                <?php if ($slot === 'survey' || $slot === 'mapping') { ?><a href="component_template.php?sid=<?php echo (int)$sid; ?>&amp;kind=<?php echo workflow_h($slot); ?>">Download <?php echo $slot === 'survey' ? 'survey' : 'mapping'; ?> template</a><?php } ?>
+                <?php if ($slot === 'mapping') { ?><a href="component_template.php?sid=<?php echo (int)$sid; ?>&amp;kind=mapping"><strong>Download CO-PO / PSO mapping template</strong></a><small>Use the supplied course matrix workbook to enter the CO-to-PO/PSO mapping.</small><?php } elseif ($slot === 'survey') { ?><a href="component_template.php?sid=<?php echo (int)$sid; ?>&amp;kind=survey"><strong>Download course-end survey template</strong></a><?php } ?>
                 <?php if ($saved) { ?><small><?php echo number_format(((int)$saved['file_size']) / 1024, 1); ?> KB · <?php echo workflow_h($saved['uploaded_at']); ?></small><?php } ?>
                 <form class="sjc-upload-form" data-auto-upload="1" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>">
@@ -509,12 +511,11 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
             </article>
             <?php } ?>
         </div>
-        <?php if (!$draftMissing) { ?><form method="post" class="workflow-finalize"><input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>"><input type="hidden" name="workflow_action" value="finalize_component_run"><input type="hidden" name="run_id" value="<?php echo (int)$selectedRun['id']; ?>"><button class="btn btn-success" type="submit">Validate and calculate final report</button></form><?php } ?>
+        <?php if ($draftMissing) { ?><button class="btn btn-success" type="button" disabled aria-disabled="true">Submit and calculate attainment</button><p class="workflow-muted">Upload the remaining components to enable submission.</p><?php } else { ?><form method="post" class="workflow-finalize"><input type="hidden" name="csrf_token" value="<?php echo workflow_h($_SESSION['assessment_workflow_csrf']); ?>"><input type="hidden" name="workflow_action" value="finalize_component_run"><input type="hidden" name="run_id" value="<?php echo (int)$selectedRun['id']; ?>"><button class="btn btn-success" type="submit">Submit and calculate attainment</button></form><?php } ?>
         <?php } else { ?>
+        <?php if ($draftMissingSeeCos) { ?><div class="alert alert-warning" role="status"><strong>SEE coverage gap:</strong> no mapped SEE question was found for <?php echo workflow_h(implode(', ', $draftMissingSeeCos)); ?>. The report shows those summative/direct values as unavailable.</div><?php } ?>
         <div class="workflow-report-actions"><a class="btn btn-primary" href="report.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$selectedRun['id']; ?>&amp;format=xlsx">Download Excel report</a><a class="btn btn-success" href="report.php?sid=<?php echo (int)$sid; ?>&amp;run=<?php echo (int)$selectedRun['id']; ?>&amp;format=pdf">Download PDF report</a></div>
-        <?php } ?>
         <h3>CO attainment</h3>
-        <?php if ($selectedRun['workflow_status'] === 'draft') { ?><p class="workflow-component-preview">Formative values below are a preview only. No final direct, indirect, PO or PSO result is published from an incomplete run.</p><?php } ?>
         <div class="table-responsive"><table class="table table-bordered workflow-table"><thead><tr><th>CO</th><th>Formative</th><th>Summative</th><th>Direct</th><th>Indirect</th></tr></thead><tbody>
         <?php foreach ($coResults as $code => $values) { ?><tr><th><?php echo workflow_h($code); ?></th><td><?php echo isset($values['formative']) ? number_format((float)$values['formative']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['summative']) ? number_format((float)$values['summative']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['direct']) ? number_format((float)$values['direct']['attainment'], 2) : '—'; ?></td><td><?php echo isset($values['indirect']) ? number_format((float)$values['indirect']['attainment'], 2) : '—'; ?></td></tr><?php } ?>
         </tbody></table></div>
@@ -534,6 +535,7 @@ if ($userType === 'admin') include('../header/admin_header.php'); else include('
             <?php foreach ($mappingRows as $mapping) { ?><tr><td><?php echo workflow_h($mapping['co_code']); ?></td><td><?php echo workflow_h($mapping['target_code']); ?></td><td><?php echo workflow_h($mapping['weight']); ?></td></tr><?php } ?>
             </tbody></table></div>
         </details>
+        <?php } ?>
     </section>
     <?php } ?>
 

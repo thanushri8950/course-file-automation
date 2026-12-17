@@ -32,6 +32,11 @@ $mappings = array(); $mappingQuery = $db->prepare('SELECT co.code AS co_code, ta
 $mappingQuery->bind_param('i', $runId); $mappingQuery->execute(); $mappingRows = $mappingQuery->get_result(); while ($row = $mappingRows->fetch_assoc()) $mappings[] = $row; $mappingQuery->close();
 
 $isSyntheticDemo = stripos((string)$run['subject_name'], 'DEMO ONLY') === 0;
+$isDbmsReferenceWorkbook = stripos((string)$run['source_name'], 'DBMS Course Assessment Sheet') !== false;
+$missingDirectCos = array();
+foreach (isset($results['CO']) ? $results['CO'] : array() as $code => $measures) {
+    if (!isset($measures['direct'])) $missingDirectCos[] = $code;
+}
 $reportSheets = array();
 $summaryRows = array(array('ST JOSEPH ENGINEERING COLLEGE (SJEC)'), array('COURSE ATTAINMENT REPORT'));
 if ($isSyntheticDemo) $summaryRows[] = array('DEMO ONLY - SYNTHETIC DATA - DO NOT USE FOR OFFICIAL REPORTING');
@@ -39,8 +44,11 @@ $summaryRows = array_merge($summaryRows, array(
     array('Course', $run['subject_name']), array('Course code', $run['course_code']),
     array('Academic year', $run['academic_year']), array('Year / semester', $run['year'] . ' / ' . $run['semester']),
     array('Department', $run['department']), array('Section / branch', $run['section']),
+    array('Calculation method', 'Question attainment uses the 60% threshold and 0–3 bands; direct CO attainment is 50% formative + 50% summative; PO/PSO is the weighted average of mapped CO results.'),
     array('Input filenames', $run['source_name']), array('Run number', (int)$run['id']), array('Calculated at', $run['created_at'])
 ));
+if ($missingDirectCos) $summaryRows[] = array('Coverage note', 'Direct attainment is unavailable for: ' . implode(', ', $missingDirectCos) . '. SEE question mapping or marks were missing.');
+if ($isDbmsReferenceWorkbook) $summaryRows[] = array('Source review', 'Lab IA and Lab Performance marks were read from this course workbook and included in formative attainment. Its note says 20/80 while displayed CO totals use 50/50; its Lab Performance maxima total 25 while the component summary uses 30. This report follows the displayed 50/50 totals and the 30-mark component summary; confirm both with the course owner.');
 $reportSheets['Summary'] = $summaryRows;
 $coSheet = array(array('CO', 'Formative', 'Summative', 'Direct CO', 'Indirect survey', 'Formative mark entries', 'Summative mark entries', 'Survey ratings'));
 $measureValue = function ($outcomeKind, $code, $measure) use ($results) {
@@ -89,7 +97,10 @@ if ($format === 'xlsx') {
 if ($format === 'pdf') {
     $lines = array('ST JOSEPH ENGINEERING COLLEGE (SJEC)', 'COURSE ATTAINMENT REPORT');
     if ($isSyntheticDemo) $lines[] = 'DEMO ONLY - SYNTHETIC DATA - DO NOT USE FOR OFFICIAL REPORTING';
-    $lines = array_merge($lines, array($courseLabel, 'Course code: ' . $run['course_code'], 'Academic year: ' . $run['academic_year'] . ' · Year ' . $run['year'] . ' · Semester ' . $run['semester'], 'Department: ' . $run['department'] . ' · Section: ' . $run['section'], 'Run #' . (int)$runId . ' · ' . $run['created_at'], 'Input files: ' . $run['source_name'], '', 'COURSE OUTCOME ATTAINMENT', 'CO | Formative | Summative | Direct (50/50) | Indirect survey'));
+    $lines = array_merge($lines, array($courseLabel, 'Course code: ' . $run['course_code'], 'Academic year: ' . $run['academic_year'] . ' · Year ' . $run['year'] . ' · Semester ' . $run['semester'], 'Department: ' . $run['department'] . ' · Section: ' . $run['section'], 'Run #' . (int)$runId . ' · ' . $run['created_at'], 'Input files: ' . $run['source_name'], 'Question threshold: 60%; direct CO: equal formative/summative; PO/PSO: weighted CO average.'));
+    if ($missingDirectCos) $lines[] = 'Coverage warning: no direct result for ' . implode(', ', $missingDirectCos) . ' because SEE data/mapping is missing.';
+    if ($isDbmsReferenceWorkbook) $lines[] = 'Source review: Lab IA and Lab Performance marks were included from the course workbook. Its note says 20/80 but displayed totals use 50/50; its Lab Performance maxima total 25 while the component summary uses 30. Confirm these source discrepancies with the course owner.';
+    $lines = array_merge($lines, array('', 'COURSE OUTCOME ATTAINMENT', 'CO | Formative | Summative | Direct (50/50) | Indirect survey'));
     foreach (isset($results['CO']) ? $results['CO'] : array() as $code => $measures) {
         $fmt = function ($kind, $measure) use ($measureValue, $code) { $value = $measureValue($kind, $code, $measure); return is_numeric($value) ? number_format((float)$value, 2) : 'N/A'; };
         $lines[] = $code . ' | ' . $fmt('CO', 'formative') . ' | ' . $fmt('CO', 'summative') . ' | ' . $fmt('CO', 'direct') . ' | ' . $fmt('CO', 'indirect');

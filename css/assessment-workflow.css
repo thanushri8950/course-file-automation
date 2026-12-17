@@ -31,10 +31,10 @@
 .workflow-details p { margin-top:14px; }
 .workflow-start-card { margin:20px 0 26px; padding:22px; border:1px solid var(--sjc-line); border-left:5px solid var(--sjc-green); border-radius:10px; background:#f6fcf8; }
 .workflow-start-card h3 { margin:0 0 8px; color:var(--sjc-navy); }
-.component-upload-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(245px,1fr)); gap:16px; margin:20px 0; }
-.component-upload-card { min-width:0; padding:18px; border:1px solid var(--sjc-line); border-radius:12px; background:#fff; }
-.component-upload-card h3 { margin:0 0 8px; color:var(--sjc-navy); font-size:17px; }
-.component-upload-card p { min-height:38px; margin:0 0 8px; color:#4f6259; }
+.component-upload-grid { display:flex; flex-direction:column; gap:0; margin:20px 0; }
+.component-upload-card { min-width:0; margin-bottom:16px; padding:20px; border:1px solid var(--sjc-line); border-radius:8px; background:#fff; box-shadow:0 4px 12px rgba(20,40,70,.06); }
+.component-upload-card h3 { margin:0 0 14px; color:var(--sjc-navy); font-size:20px; }
+.component-upload-card p { margin:0 0 8px; color:#4f6259; }
 .component-upload-card small { display:block; margin-bottom:8px; color:var(--sjc-muted); }
 .component-upload-card .sjc-dropzone { width:100%; min-height:82px; }
 .component-upload-card .sjc-upload-status { display:block; max-width:100%; overflow-wrap:anywhere; line-height:1.45; }

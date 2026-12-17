@@ -5,13 +5,13 @@ require_once __DIR__ . '/ComponentWorkbook.php';
 function assessment_component_definitions()
 {
     return array(
-        'ia1' => array('label' => 'IA 1', 'code' => 'IA1', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS'),
-        'ia2' => array('label' => 'IA 2', 'code' => 'IA2', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS'),
-        'assignment' => array('label' => 'Assignment / AGMT', 'code' => 'AGMT', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS'),
-        'oaa' => array('label' => 'Other assessment (OA / OAA)', 'code' => 'OAA', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS'),
-        'see' => array('label' => 'Summative assessment / SEE', 'code' => 'SEE', 'type' => 'SUMMATIVE', 'format' => 'OBE_ANALYSIS'),
-        'survey' => array('label' => 'Course-end survey', 'code' => 'SURVEY', 'type' => '', 'format' => 'Survey or Sheet1'),
-        'mapping' => array('label' => 'CO–PO / PSO mapping', 'code' => 'MAPPING', 'type' => '', 'format' => 'Mapping matrix or Mappings sheet')
+        'ia1' => array('label' => 'IA 1', 'code' => 'IA1', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS: row 5 questions, row 6 maxima, student rows 7 onward'),
+        'ia2' => array('label' => 'IA 2', 'code' => 'IA2', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS: row 5 questions, row 6 maxima, student rows 7 onward'),
+        'assignment' => array('label' => 'Assignment / AGMT', 'code' => 'AGMT', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS: row 5 question, row 6 max, student rows 7 onward'),
+        'oaa' => array('label' => 'Other assessment (OA / OAA)', 'code' => 'OAA', 'type' => 'FORMATIVE', 'format' => 'OBE_ANALYSIS: row 5 question, row 6 max, student rows 7 onward'),
+        'see' => array('label' => 'Summative assessment / SEE', 'code' => 'SEE', 'type' => 'SUMMATIVE', 'format' => 'CIE_QP_REPORT with CLO, Max Marks, and student rows'),
+        'survey' => array('label' => 'Course-end survey', 'code' => 'SURVEY', 'type' => '', 'format' => 'Course End Survey (CES) sheet or Survey template'),
+        'mapping' => array('label' => 'CO–PO / PSO mapping', 'code' => 'MAPPING', 'type' => '', 'format' => '22AIM43 mapping pack: CO-to-PO/PSO + question-to-CO; includes course-plan lab marks')
     );
 }
 
@@ -29,6 +29,11 @@ function assessment_component_directory()
         ? rtrim($configured, DIRECTORY_SEPARATOR)
         : rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'sjec-course-file-automation';
     return $base . DIRECTORY_SEPARATOR . 'staging';
+}
+
+function assessment_component_private_root()
+{
+    return dirname(assessment_component_directory());
 }
 
 function assessment_component_filename($storedName)
@@ -56,13 +61,13 @@ function assessment_parse_staged_component(array $file, $slot)
     return assessment_parse_component($path, $slot);
 }
 
-function assessment_merge_component_files(array $files)
+function assessment_merge_component_files(array $files, $requireQuestionMappings = false)
 {
     $parts = array();
     foreach ($files as $slot => $file) {
         $parts[$slot] = assessment_parse_staged_component($file, $slot);
     }
-    return AssessmentComponentWorkbook::combine($parts);
+    return AssessmentComponentWorkbook::combine($parts, $requireQuestionMappings);
 }
 
 function assessment_missing_components(array $files)

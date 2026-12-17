@@ -139,11 +139,10 @@ body:has(#sidebar.active) .sjc-coursefile-page {
     <div class="sjec-assessment-launch__copy">
       <p class="sjec-assessment-launch__eyebrow">Course workspace</p>
       <h1 id="assessment-launch-title"><?php echo htmlspecialchars($courseTitle, ENT_QUOTES, 'UTF-8'); ?></h1>
-      <p class="sjec-assessment-launch__subtitle">Course file documents and assessment tools for your selected subject.</p>
+      <p class="sjec-assessment-launch__subtitle">Upload the seven course assessment components and view the calculated CO, PO and PSO attainment.</p>
     </div>
     <div class="sjec-assessment-launch__actions">
-      <a class="sjec-assessment-launch__primary" href="../assessment/workflow.php">Open assessment workflow <span aria-hidden="true">→</span></a>
-      <a class="sjec-assessment-launch__secondary" href="../assessment/index.php">Course documents</a>
+      <a class="sjec-assessment-launch__primary" href="../assessment/workflow.php?sid=<?php echo (int)$sid; ?>">Enter assessment components <span aria-hidden="true">→</span></a>
     </div>
   </section>
 
