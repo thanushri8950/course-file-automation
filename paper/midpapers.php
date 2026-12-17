@@ -1,178 +1,244 @@
 <?php
-// session_start();
-clearstatcache();
-require("../db.php");
-include("../header/header.php");
-
-$sid = $_SESSION['sid'];
-$qry = "SELECT * from subjects where sid='$sid' ";
-
-$data = mysqli_fetch_assoc(mysqli_query($db, $qry));
-if (isset($_GET['delete']))
-{
-    if (count(glob($_GET['delete']))) unlink ($_GET['delete']);
-    ?><script type="text/javascript">window.location.href='midpapers.php';</script><?php
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
 }
-if (isset($_GET['upload']))
-{
-    $filetype = pathinfo($_FILES["file"]["name"],PATHINFO_EXTENSION);
-    if ($filetype!="php") 
-        move_uploaded_file($_FILES["file"]["tmp_name"], $_GET['upload']);
-    ?><script type="text/javascript">window.location.href='midpapers.php';</script><?php
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-    // if (pathinfo($_GET['upload'],PATHINFO_EXTENSION)=="pdf")
+$userId = (int)$_SESSION['userid'];
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
-if (isset($_GET['send_to_sid']))
-{
-    $mid = $_GET['mid'];
-    $from = $sid;
-    $to = $_GET['send_to_sid'];
-    $qry = "INSERT into review(from_sid, to_sid, type) values('$from', '$to', '$mid') ";
-    mysqli_query($db, $qry);
-    ?><script type="text/javascript">//window.location.href="midpapers.php";</script><?php
-}
-$upload_files = array("paper", "scheme", "key", "marks", "sample_papers");
 
+$validCategories = array('mid1', 'mid2');
+$validSlots = array('paper', 'scheme', 'key', 'marks', 'sample_papers');
+$allowedTypes = array('pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif');
+$errorMsg = '';
+$successMsg = '';
+
+if (isset($_GET['uploaded'])) {
+    $successMsg = 'File uploaded and saved in Supabase Storage.';
+} elseif (isset($_GET['deleted'])) {
+    $successMsg = 'File deleted from Supabase Storage and database.';
+}
+
+if (isset($_GET['delete_id'])) {
+    $deleteId = (int)$_GET['delete_id'];
+    if ($deleteId > 0) {
+        try {
+            $rec = $supabase->selectOne('course_files', array(
+                'select' => 'id,storage_bucket,storage_path',
+                'id' => 'eq.' . $deleteId,
+                'sid' => 'eq.' . $sid,
+                'module' => 'eq.midpapers',
+            ));
+            if ($rec) {
+                $bucket = !empty($rec['storage_bucket']) ? (string)$rec['storage_bucket'] : 'course-files';
+                $supabase->storageDelete($bucket, (string)$rec['storage_path']);
+                $supabase->delete('course_files', array('id' => 'eq.' . $deleteId, 'sid' => 'eq.' . $sid));
+            }
+            header('Location: midpapers.php?deleted=1');
+            exit;
+        } catch (Throwable $exception) {
+            error_log('Midpaper delete failed: ' . $exception->getMessage());
+            $errorMsg = 'Could not delete file: ' . $exception->getMessage();
+        }
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_slot'])) {
+    $category = isset($_POST['category']) ? (string)$_POST['category'] : '';
+    $slot = isset($_POST['slot']) ? (string)$_POST['slot'] : '';
+    $upload = isset($_FILES['file']) ? $_FILES['file'] : null;
+
+    if (!in_array($category, $validCategories, true) || !in_array($slot, $validSlots, true)) {
+        $errorMsg = 'Invalid mid paper slot selected.';
+    } elseif (!$upload || !isset($upload['error']) || $upload['error'] !== UPLOAD_ERR_OK || $upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) {
+        $errorMsg = 'Choose a valid file smaller than 20 MB.';
+    } else {
+        $originalName = basename(str_replace('\\', '/', (string)$upload['name']));
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        if (!in_array($extension, $allowedTypes, true) || !is_uploaded_file($upload['tmp_name'])) {
+            $errorMsg = 'Unsupported file type.';
+        } else {
+            $sha256 = hash_file('sha256', $upload['tmp_name']);
+            $mimeType = sb_mime_type_for_extension($extension);
+            $storagePath = $sid . '/midpapers/' . $category . '/' . bin2hex(random_bytes(16)) . '_' . $slot . '.' . $extension;
+            try {
+                $existing = $supabase->selectOne('course_files', array(
+                    'select' => 'id,storage_bucket,storage_path',
+                    'sid' => 'eq.' . $sid,
+                    'module' => 'eq.midpapers',
+                    'category' => 'eq.' . $category,
+                    'slot' => 'eq.' . $slot,
+                ));
+
+                $supabase->storageUpload('course-files', $storagePath, $upload['tmp_name'], $mimeType, false);
+                try {
+                    if ($existing) {
+                        $supabase->update('course_files', array('id' => 'eq.' . (int)$existing['id']), array(
+                            'faculty_id' => $userId,
+                            'original_name' => substr($originalName, 0, 255),
+                            'file_type' => $mimeType,
+                            'file_size' => (int)$upload['size'],
+                            'storage_bucket' => 'course-files',
+                            'storage_path' => $storagePath,
+                            'sha256' => $sha256,
+                            'uploaded_at' => gmdate('c'),
+                        ));
+                        $oldBucket = !empty($existing['storage_bucket']) ? (string)$existing['storage_bucket'] : 'course-files';
+                        try {
+                            $supabase->storageDelete($oldBucket, (string)$existing['storage_path']);
+                        } catch (Throwable $cleanupOld) {
+                            error_log('Old midpaper storage cleanup notice: ' . $cleanupOld->getMessage());
+                        }
+                    } else {
+                        $supabase->insert('course_files', array(
+                            'sid' => $sid,
+                            'faculty_id' => $userId,
+                            'module' => 'midpapers',
+                            'category' => $category,
+                            'slot' => $slot,
+                            'original_name' => substr($originalName, 0, 255),
+                            'file_type' => $mimeType,
+                            'file_size' => (int)$upload['size'],
+                            'storage_bucket' => 'course-files',
+                            'storage_path' => $storagePath,
+                            'sha256' => $sha256,
+                        ));
+                    }
+                } catch (Throwable $dbErr) {
+                    try {
+                        $supabase->storageDelete('course-files', $storagePath);
+                    } catch (Throwable $ignore) {
+                    }
+                    throw $dbErr;
+                }
+                header('Location: midpapers.php?uploaded=1');
+                exit;
+            } catch (Throwable $exception) {
+                error_log('Midpaper upload failed: ' . $exception->getMessage());
+                $errorMsg = 'Upload failed: ' . $exception->getMessage();
+            }
+        }
+    }
+}
+
+if (isset($_GET['send_to_sid'])) {
+    $mid = isset($_GET['mid']) ? (string)$_GET['mid'] : '';
+    $to = (int)$_GET['send_to_sid'];
+    if ($to > 0 && $mid !== '') {
+        try {
+            $supabase->insert('review', array(
+                'from_sid' => $sid,
+                'to_sid' => $to,
+                'type' => $mid,
+                'review' => '',
+            ));
+            $successMsg = 'Mid paper sent for peer review.';
+        } catch (Throwable $exception) {
+            error_log('Send for review failed: ' . $exception->getMessage());
+            $errorMsg = 'Could not send for review.';
+        }
+    }
+}
+
+$slotFiles = array();
+try {
+    $rows = $supabase->select('course_files', array(
+        'select' => 'id,category,slot,original_name,file_type,file_size,uploaded_at',
+        'sid' => 'eq.' . $sid,
+        'module' => 'eq.midpapers',
+        'order' => 'uploaded_at.desc',
+    ));
+    foreach ($rows as $row) {
+        $slotFiles[$row['category']][$row['slot']] = $row;
+    }
+} catch (Throwable $exception) {
+    error_log('Fetch midpapers failed: ' . $exception->getMessage());
+}
+
+include('../header/header.php');
 ?>
-
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Paper</title>
+    <title>Mid Papers</title>
     <link rel="stylesheet" type="text/css" href="../css/bootstrap.css">
     <script type="text/javascript" src="../js/jquery-1.9.1.min.js"></script>
     <script type="text/javascript" src="../js/jquery.min.js"></script>
     <script type="text/javascript" src="../js/bootstrap.min.js"></script>
     <link rel="stylesheet" type="text/css" href="../css/drag-upload.css">
     <script type="text/javascript" src="../js/drag-upload.js"></script>
-
-    <meta http-equiv=”Pragma” content=”no-cache”>
-    <meta http-equiv=”Expires” content=”-1″>
-    <meta http-equiv=”CACHE-CONTROL” content=”NO-CACHE”>
-
-
     <style type="text/css">
-        .card
-        {
-            border-radius: 7px;
-            box-shadow: 0 10px 15px rgba(0,0,0,0.3);
-            height: 150px;
-            margin-bottom: 50px;
-        }
-        .card img
-        {
-            height: 130px;
-            width: 130px;
-            border-radius: 5px;
-            margin: 10px;
-        }
-        .title
-        {
-            font-size: 25px;
-        }
-        .pbutton
-        {
-            border: none;
-            outline: none;
-            color: white;
-            height: 50px;
-            width: 100px;
-            border-radius: 10px;
-            background-color: #3498db;
-        }
-
-        #model_frame
-        {
-            height:600px;
-            width: 100%;
-            overflow: hidden;
-        }
-        #reviewrs_frame
-        {
-            height:600px;
-            width: 100%;
-            overflow: hidden;
-        }
-        #sidebar
-        {
-            padding-left: 20px;
-        }
-        #sidebar.active {
-          margin-left: -275px;
-        }
-        ul
-        {
-            list-style: none;
-        }
+        .card { border-radius: 7px; box-shadow: 0 10px 15px rgba(0,0,0,0.3); min-height: 150px; margin-bottom: 40px; padding-bottom: 12px; }
+        .card img { height: 130px; width: 130px; border-radius: 5px; margin: 10px; }
+        .title { font-size: 25px; margin-top: 8px; }
+        .pbutton { border: none; outline: none; color: white; min-height: 50px; width: 100%; border-radius: 10px; background-color: #3498db; padding: 6px; font-size: 13px; }
+        .pbutton.has-file { background-color: #18865c; }
+        #model_frame, #reviewrs_frame { height: 600px; width: 100%; overflow: hidden; }
+        #sidebar { padding-left: 20px; }
+        #sidebar.active { margin-left: -275px; }
+        ul { list-style: none; }
     </style>
-
 </head>
 <body>
+    <div class="container" style="padding-top: 40px;">
+        <?php if ($successMsg !== '') { ?><div class="alert alert-success"><?php echo htmlspecialchars($successMsg, ENT_QUOTES, 'UTF-8'); ?></div><?php } ?>
+        <?php if ($errorMsg !== '') { ?><div class="alert alert-danger"><?php echo htmlspecialchars($errorMsg, ENT_QUOTES, 'UTF-8'); ?></div><?php } ?>
 
-    <div class="container" style="padding-top: 80px;">
-
+        <?php foreach (array('mid1' => array('title' => 'Mid - 1', 'mid' => '1'), 'mid2' => array('title' => 'Mid - 2', 'mid' => '2')) as $cat => $meta) { ?>
         <div class="row card">
             <div class="col-sm-2">
-                <img src="defaults/paper.png">
+                <img src="defaults/paper.png" alt="Mid paper">
             </div>
             <div class="col-sm-10">
-                <div class="title">Mid - 1</div>
-                <div class="modified" style="margin-bottom: 15px;">Date Modified: 14-02-2020</div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid1/".$sid."_paper.pdf"?>' data-target="#mid1modal_paper" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Paper</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid1/".$sid."_scheme.pdf"?>' data-target="#mid1modal_scheme" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Scheme of Evalution</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid1/".$sid."_key.pdf"?>' data-target="#mid1modal_key" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Key</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid1/".$sid."_marks.pdf"?>' data-target="#mid1modal_marks" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Marks</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid1/".$sid."_sample_papers.pdf"?>' data-target="#mid1modal_sample_papers" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Sample Papers</button></div>
-                <div class="col-sm-2"><button  path='<?php echo "send_for_review.php?mid=1" ?>' class="pbutton" onclick="showReviewers($(this).attr('path'))">Send for review</button></div>
+                <div class="title"><?php echo htmlspecialchars($meta['title'], ENT_QUOTES, 'UTF-8'); ?></div>
+                <div class="modified" style="margin-bottom: 15px; color:#555;">Stored in Supabase Storage</div>
+                <?php
+                $slotLabels = array('paper' => 'Paper', 'scheme' => 'Scheme of Evaluation', 'key' => 'Key', 'marks' => 'Marks', 'sample_papers' => 'Sample Papers');
+                foreach ($slotLabels as $slotKey => $slotLabel) {
+                    $file = isset($slotFiles[$cat][$slotKey]) ? $slotFiles[$cat][$slotKey] : null;
+                    $fileId = $file ? (int)$file['id'] : 0;
+                    $fileName = $file ? $file['original_name'] : '';
+                ?>
+                <div class="col-sm-2">
+                    <button
+                        class="pbutton<?php echo $file ? ' has-file' : ''; ?>"
+                        onclick="loadmodel('<?php echo $cat; ?>', '<?php echo $slotKey; ?>', <?php echo $fileId; ?>, <?php echo htmlspecialchars(json_encode($fileName), ENT_QUOTES, 'UTF-8'); ?>)">
+                        <?php echo htmlspecialchars($slotLabel, ENT_QUOTES, 'UTF-8'); ?>
+                    </button>
+                </div>
+                <?php } ?>
+                <div class="col-sm-2"><button class="pbutton" onclick="showReviewers('send_for_review.php?mid=<?php echo $meta['mid']; ?>')">Send for review</button></div>
             </div>
         </div>
-
-        <div class="row card">
-            <div class="col-sm-2">
-                <img src="defaults/paper.png">
-            </div>
-            <div class="col-sm-10">
-                <div class="title">Mid - 2</div>
-                <div class="modified" style="margin-bottom: 15px;">Date Modified: 14-02-2020</div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid2/".$sid."_paper.pdf"?>' data-target="#mid1modal_paper" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Paper</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid2/".$sid."_scheme.pdf"?>' data-target="#mid1modal_scheme" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Scheme of Evalution</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid2/".$sid."_key.pdf"?>' data-target="#mid1modal_key" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Key</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid2/".$sid."_marks.pdf"?>' data-target="#mid1modal_marks" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Marks</button></div>
-                <div class="col-sm-2"><button path='<?php echo "uploads/".$data['academic_year']."/".$data['subject_name']."/mid2/".$sid."_sample_papers.pdf"?>' data-target="#mid1modal_sample_papers" data-toggle="modal" class="pbutton" onclick="loadmodel($(this).attr('path'))">Sample Papers</button></div>
-                <div class="col-sm-2"><button  path='<?php echo "send_for_review.php?mid=2" ?>' class="pbutton" onclick="showReviewers($(this).attr('path'))">Send for review</button></div>
-            </div>
-        </div>
-
-        
-
+        <?php } ?>
     </div>
 
-
-
-
-
-    <!-- Model -->
     <div aria-hidden="true" id="myModalLabel" aria-labelledby="myModalLabel" class="modal fade" role="dialog" tabindex="-1">
         <div class="modal-dialog modal-lg" role="document" style="width: 90%;">
             <div class="modal-content">
+                <div class="modal-header">
+                    <button type="button" class="close" data-dismiss="modal">&times;</button>
+                    <h4 class="modal-title" id="model_title">Document</h4>
+                </div>
                 <div class="modal-body mb-0 p-0">
                     <iframe id="model_frame" src="" frameborder="0"></iframe>
                 </div>
                 <div class="modal-footer">
-                    <button class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center" type="button" ><a href="" id="model_download" target="_blank">Download</a></button>
-
-                    <button id="model_upload" path="" class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center model_upload" id="" type="button" onclick="upload_pdf($(this).attr('path'))">Upload</button>
-
-                    <button id="model_delete" class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center" type="button" onclick="window.location.href='midpapers.php?delete= '">Delete</button>
-
-                    <button class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center" data-dismiss="modal" type="button">Close</button>
+                    <a class="btn btn-primary" href="#" id="model_download" target="_blank">Download</a>
+                    <button id="model_upload" class="btn btn-success" type="button" onclick="openSlotUpload()">Upload</button>
+                    <button id="model_delete" class="btn btn-danger" type="button">Delete</button>
+                    <button class="btn btn-default" data-dismiss="modal" type="button">Close</button>
                 </div>
             </div>
         </div>
     </div>
 
-
-    <!-- ShowReviewers -->
     <div aria-hidden="true" id="reviwers" aria-labelledby="reviwers" class="modal fade" role="dialog" tabindex="-1">
         <div class="modal-dialog modal-md" role="document">
             <div class="modal-content">
@@ -180,56 +246,48 @@ $upload_files = array("paper", "scheme", "key", "marks", "sample_papers");
                     <iframe id="reviewrs_frame" src="" frameborder="0"></iframe>
                 </div>
                 <div class="modal-footer">
-                    <button class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center" data-dismiss="modal" type="button">Close</button>
+                    <button class="btn btn-default" data-dismiss="modal" type="button">Close</button>
                 </div>
             </div>
         </div>
     </div>
 
-
-
-
-
-
-
-
-
-
-
-    <div id="paper_view_model"></div>
-
-    <form method="post" id="upload_pdf_form" enctype="multipart/form-data" hidden>
-        <input class="file_select" type="file" name="file" onchange="$('#file_auto_submit').click();">
-        <input id="file_auto_submit" type="submit" name="submit" value="Upload">
+    <form method="post" action="midpapers.php" id="upload_pdf_form" enctype="multipart/form-data" hidden>
+        <input type="hidden" name="upload_slot" value="1">
+        <input type="hidden" name="category" id="upload_category" value="">
+        <input type="hidden" name="slot" id="upload_slot_input" value="">
+        <input class="file_select" type="file" name="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif" onchange="document.getElementById('upload_pdf_form').submit();">
     </form>
     <script type="text/javascript">
-        function upload_pdf(path)
-        {   
-            window.sjcOpenLegacyUpload('upload_pdf_form', '.file_select', 'midpapers.php?upload=' + encodeURIComponent(path));
+        var currentCategory = '';
+        var currentSlot = '';
+
+        function openSlotUpload() {
+            document.getElementById('upload_category').value = currentCategory;
+            document.getElementById('upload_slot_input').value = currentSlot;
+            window.sjcOpenLegacyUpload('upload_pdf_form', '.file_select', 'midpapers.php');
         }
 
-        function loadmodel(path)
-        {
-            // $('#paper_view_model').load("load_paper_model.php?path="+encodeURIComponent(path)+"&rand="+(Math.random()*1000000),{},()=>{
-                // console.log(path);
-                $('#model_frame').attr('src', path+"?v="+$.now());
-                $('#model_download').attr('href', path+"?v="+$.now());
-                $('#model_upload').attr('path', path);
-                $('#model_delete').attr('onclick', "window.location.href=\'midpapers2.php?delete="+path+"\'");
-            // });
-                $('#myModalLabel').modal('show');
-            // window.location.href='load_paper_model.php?path='+encodeURIComponent(path);
-
-
-            $.ajax({url: path,type:'HEAD',error:()=>{
-                $('#model_frame').attr('src', "defaults/upload_file.jpg?v="+$.now());
-            }});
+        function loadmodel(category, slot, fileId, fileName) {
+            currentCategory = category;
+            currentSlot = slot;
+            $('#model_title').text(fileName ? fileName : (category.toUpperCase() + ' · ' + slot + ' (no file uploaded)'));
+            if (fileId > 0) {
+                $('#model_frame').attr('src', '../fileupload/download.php?id=' + fileId);
+                $('#model_download').attr('href', '../fileupload/download.php?id=' + fileId + '&download=1').show();
+                $('#model_delete').show().attr('onclick', "window.location.href='midpapers.php?delete_id=" + fileId + "'");
+            } else {
+                $('#model_frame').attr('src', 'defaults/upload_file.jpg');
+                $('#model_download').attr('href', '#').hide();
+                $('#model_delete').hide();
+            }
+            $('#myModalLabel').modal('show');
         }
+
         function showReviewers(path) {
-            $('#reviewrs_frame').attr('src', path+"&v="+$.now());
+            $('#reviewrs_frame').attr('src', path + "&v=" + $.now());
             $('#reviwers').modal('show');
         }
     </script>
-
 </body>
 </html>

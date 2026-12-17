@@ -1,11 +1,8 @@
 <?php
 session_start();
-require("../db.php");
+require_once __DIR__ . '/../db.php';
 
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-  header("Location:../login/index_login.php");
-  exit;
-}
+sb_require_auth('admin', '../login/index_login.php');
 
 $sid = isset($_GET['sid']) ? (int)$_GET['sid'] : (isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0);
 if ($sid <= 0) {
@@ -13,42 +10,53 @@ if ($sid <= 0) {
   exit;
 }
 
-if (isset($_GET['sid']))
-{
-  $qry = "SELECT * from subjects s inner join users u on s.fid=u.userid and s.sid='$sid' ";
-  $param = mysqli_fetch_assoc(mysqli_query($db, $qry));
+if (isset($_GET['sid'])) {
+  try {
+    $param = $supabase->selectOne('subjects', array(
+      'select' => 'sid,subject_name,fid,users!subjects_fid_fkey(userid,name)',
+      'sid' => 'eq.' . $sid,
+    ));
+  } catch (Throwable $exception) {
+    $param = null;
+  }
 
   if (!$param) {
     header("Location:../admin/index.php");
     exit;
   }
 
-  $_SESSION['name'] = $param['name'];
-  $_SESSION['userid'] = $param['userid'];
+  // Keep admin session identity intact while setting active course sid for reviewing files.
   $_SESSION['sid'] = $sid;
+  $_SESSION['subject_name'] = $param['subject_name'];
 }
 
-if (isset($_POST['update']))
-{
-	$individual_time_table = $_POST['individual_time_table'];
-	$class_time_table = $_POST['class_time_table'];
-	$course_plan = $_POST['course_plan'];
-	$lesson_plan = $_POST['lesson_plan'];
-	$assignment = $_POST['assignment'];
-	$mid = $_POST['mid'];
-	$remedial = $_POST['remedial'];
-	$tutorial = $_POST['tutorial'];
-	$quiz = $_POST['quiz'];
-	$notes = $_POST['notes'];
-	$co_po = $_POST['co_po'];
+if (isset($_POST['update'])) {
+  $payload = array(
+    'individual_time_table' => isset($_POST['individual_time_table']) ? trim((string)$_POST['individual_time_table']) : '',
+    'class_time_table' => isset($_POST['class_time_table']) ? trim((string)$_POST['class_time_table']) : '',
+    'course_plan' => isset($_POST['course_plan']) ? trim((string)$_POST['course_plan']) : '',
+    'lesson_plan' => isset($_POST['lesson_plan']) ? trim((string)$_POST['lesson_plan']) : '',
+    'assignment' => isset($_POST['assignment']) ? trim((string)$_POST['assignment']) : '',
+    'mid' => isset($_POST['mid']) ? trim((string)$_POST['mid']) : '',
+    'remedial' => isset($_POST['remedial']) ? trim((string)$_POST['remedial']) : '',
+    'tutorial' => isset($_POST['tutorial']) ? trim((string)$_POST['tutorial']) : '',
+    'quiz' => isset($_POST['quiz']) ? trim((string)$_POST['quiz']) : '',
+    'co_po' => isset($_POST['co_po']) ? trim((string)$_POST['co_po']) : '',
+    'notes' => isset($_POST['notes']) ? trim((string)$_POST['notes']) : '',
+  );
 
-	$qry = "UPDATE `status` SET `individual_time_table`='$individual_time_table', `class_time_table`='$class_time_table', `course_plan`='$course_plan', `lesson_plan`='$lesson_plan', `assignment`='$assignment', `mid`='$mid', `remedial`='$remedial', `tutorial`='$tutorial', `quiz`='$quiz', `co_po`='$co_po', `notes`='$notes' WHERE sid='$sid' ";
-	mysqli_query($db, $qry);
+  try {
+    ensure_course_status($supabase, $sid);
+    $supabase->update('status', array('sid' => 'eq.' . $sid), $payload);
+  } catch (Throwable $exception) {
+    error_log('Admin review status update failed: ' . $exception->getMessage());
+  }
 
-	?><script type="text/javascript">window.location.href="table.php?sid=<?php echo $sid ?>";</script><?php
+  header("Location: table.php?sid=" . $sid);
+  exit;
 }
 
-$data = ensure_course_status($db, $sid);
+$data = ensure_course_status($supabase, $sid);
 
 ?>
 

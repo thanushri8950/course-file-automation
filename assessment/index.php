@@ -1,37 +1,25 @@
 <?php
 session_start();
-require("../db.php");
+require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/lib/schema.php';
 
-if (!isset($_SESSION['userid'])) {
-    header("Location:../login/index_login.php");
-    exit;
-}
+sb_require_auth(null, '../login/index_login.php');
+
 $userId = (int)$_SESSION['userid'];
-$userType = isset($_SESSION['usertype']) ? $_SESSION['usertype'] : '';
+$userType = isset($_SESSION['usertype']) ? (string)$_SESSION['usertype'] : '';
 
 if ($userType === 'admin' && isset($_GET['sid'])) {
     $_SESSION['sid'] = (int)$_GET['sid'];
 }
 if (empty($_SESSION['sid'])) {
-    header($userType === 'admin' ? "Location:admin.php" : "Location:../dashboard/index.php");
+    header($userType === 'admin' ? 'Location: admin.php' : 'Location: ../dashboard/index.php');
     exit;
 }
 
 $sid = (int)$_SESSION['sid'];
-
-if ($userType === 'admin') {
-    $accessCheck = $db->prepare("SELECT sid FROM subjects WHERE sid = ?");
-    $accessCheck->bind_param('i', $sid);
-} else {
-    $accessCheck = $db->prepare("SELECT sid FROM subjects WHERE sid = ? AND fid = ?");
-    $accessCheck->bind_param('ii', $sid, $userId);
-}
-$accessCheck->execute();
-$courseAccess = $accessCheck->get_result()->fetch_assoc();
-$accessCheck->close();
+$courseAccess = sb_verify_course_access($supabase, $sid);
 if (!$courseAccess) {
-    header("Location:../dashboard/index.php");
+    header('Location: ../dashboard/index.php');
     exit;
 }
 
@@ -60,10 +48,10 @@ $message = '';
 $messageType = 'success';
 
 try {
-    assessment_require_schema($db);
+    assessment_require_schema($supabase);
 } catch (Throwable $exception) {
     http_response_code(500);
-    exit('Assessment tables are missing. Run php scripts/setup_assessment_schema.php once, then reload this page.');
+    exit('Assessment tables are missing in Supabase.');
 }
 
 if (empty($_SESSION['assessment_csrf'])) {
@@ -72,39 +60,64 @@ if (empty($_SESSION['assessment_csrf'])) {
 
 if (isset($_GET['download'])) {
     $fileId = (int)$_GET['download'];
-    $statement = $db->prepare("SELECT original_name, stored_name FROM assessment_files WHERE id = ? AND sid = ?");
-    $statement->bind_param('ii', $fileId, $sid);
-    $statement->execute();
-    $fileRecord = $statement->get_result()->fetch_assoc();
-    $statement->close();
+    try {
+        $fileRecord = $supabase->selectOne('assessment_files', array(
+            'select' => 'id,original_name,stored_name,file_type,storage_bucket,storage_path',
+            'id' => 'eq.' . $fileId,
+            'sid' => 'eq.' . $sid,
+        ));
+    } catch (Throwable $exception) {
+        $fileRecord = null;
+    }
 
-    if (!$fileRecord || !preg_match('/^[a-f0-9]{32}\\.(pdf|xls|xlsx|xlsm)$/i', $fileRecord['stored_name'])) {
+    if (!$fileRecord || empty($fileRecord['storage_path'])) {
         http_response_code(404);
         exit('Assessment file not found.');
     }
 
-    $storageRoot = realpath(__DIR__ . DIRECTORY_SEPARATOR . 'uploads');
-    $storedPath = $storageRoot ? realpath($storageRoot . DIRECTORY_SEPARATOR . $sid . DIRECTORY_SEPARATOR . $fileRecord['stored_name']) : false;
-    if (!$storedPath || strpos($storedPath, $storageRoot . DIRECTORY_SEPARATOR) !== 0 || !is_file($storedPath)) {
+    try {
+        $bucket = !empty($fileRecord['storage_bucket']) ? (string)$fileRecord['storage_bucket'] : 'course-files';
+        $downloaded = $supabase->storageDownload($bucket, (string)$fileRecord['storage_path']);
+        $originalName = basename(str_replace('\\', '/', (string)$fileRecord['original_name']));
+        $fallbackName = preg_replace('/[^A-Za-z0-9._-]/', '_', $originalName);
+        $contentType = !empty($fileRecord['file_type']) ? (string)$fileRecord['file_type'] : $downloaded['content_type'];
+        header('Content-Type: ' . $contentType);
+        header('Content-Length: ' . $downloaded['content_length']);
+        header('Content-Disposition: attachment; filename="' . $fallbackName . '"; filename*=UTF-8\'\'' . rawurlencode($originalName));
+        header('X-Content-Type-Options: nosniff');
+        echo $downloaded['body'];
+        exit;
+    } catch (Throwable $exception) {
+        error_log('Assessment file download failed: ' . $exception->getMessage());
         http_response_code(404);
-        exit('Assessment file not found.');
+        exit('Assessment file not found in Supabase Storage.');
     }
+}
 
-    $extension = strtolower(pathinfo($storedPath, PATHINFO_EXTENSION));
-    $contentTypes = array(
-        'pdf' => 'application/pdf',
-        'xls' => 'application/vnd.ms-excel',
-        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'xlsm' => 'application/vnd.ms-excel.sheet.macroEnabled.12'
-    );
-    $originalName = basename(str_replace('\\', '/', $fileRecord['original_name']));
-    $fallbackName = preg_replace('/[^A-Za-z0-9._-]/', '_', $originalName);
-    header('Content-Type: ' . $contentTypes[$extension]);
-    header('Content-Length: ' . filesize($storedPath));
-    header('Content-Disposition: attachment; filename="' . $fallbackName . '"; filename*=UTF-8\'\'' . rawurlencode($originalName));
-    header('X-Content-Type-Options: nosniff');
-    readfile($storedPath);
-    exit;
+if (isset($_GET['delete'])) {
+    $fileId = (int)$_GET['delete'];
+    if ($fileId > 0) {
+        try {
+            $fileRecord = $supabase->selectOne('assessment_files', array(
+                'select' => 'id,storage_bucket,storage_path',
+                'id' => 'eq.' . $fileId,
+                'sid' => 'eq.' . $sid,
+            ));
+            if ($fileRecord) {
+                $bucket = !empty($fileRecord['storage_bucket']) ? (string)$fileRecord['storage_bucket'] : 'course-files';
+                if (!empty($fileRecord['storage_path'])) {
+                    $supabase->storageDelete($bucket, (string)$fileRecord['storage_path']);
+                }
+                $supabase->delete('assessment_files', array('id' => 'eq.' . $fileId, 'sid' => 'eq.' . $sid));
+            }
+            header('Location: index.php?deleted=1');
+            exit;
+        } catch (Throwable $exception) {
+            error_log('Assessment file delete failed: ' . $exception->getMessage());
+            $message = 'The file could not be deleted: ' . $exception->getMessage();
+            $messageType = 'danger';
+        }
+    }
 }
 
 if (isset($_GET['template'])) {
@@ -129,8 +142,8 @@ if (isset($_GET['template'])) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $postedToken = isset($_POST['csrf_token']) ? $_POST['csrf_token'] : '';
-    $category = isset($_POST['category']) ? $_POST['category'] : '';
+    $postedToken = isset($_POST['csrf_token']) ? (string)$_POST['csrf_token'] : '';
+    $category = isset($_POST['category']) ? (string)$_POST['category'] : '';
     $upload = isset($_FILES['assessment_file']) ? $_FILES['assessment_file'] : null;
 
     if (!hash_equals($_SESSION['assessment_csrf'], $postedToken)) {
@@ -146,7 +159,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $message = 'The file must be smaller than 20 MB.';
         $messageType = 'danger';
     } else {
-        $originalName = basename(str_replace('\\', '/', $upload['name']));
+        $originalName = basename(str_replace('\\', '/', (string)$upload['name']));
         $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
         $signature = is_uploaded_file($upload['tmp_name']) ? file_get_contents($upload['tmp_name'], false, null, 0, 8) : false;
         $validSignature = false;
@@ -163,52 +176,78 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $message = 'Only valid PDF, XLS, XLSX, and XLSM files are accepted.';
             $messageType = 'danger';
         } else {
-            $storageRoot = __DIR__ . DIRECTORY_SEPARATOR . 'uploads';
-            $courseDirectory = $storageRoot . DIRECTORY_SEPARATOR . $sid;
-            if (!is_dir($courseDirectory) && !mkdir($courseDirectory, 0750, true) && !is_dir($courseDirectory)) {
-                $message = 'The upload folder could not be created. Check folder permissions.';
-                $messageType = 'danger';
-            } else {
-                $storedName = bin2hex(random_bytes(16)) . '.' . $extension;
-                $storedPath = $courseDirectory . DIRECTORY_SEPARATOR . $storedName;
-                if (!move_uploaded_file($upload['tmp_name'], $storedPath)) {
-                    $message = 'The file could not be saved. Check the upload folder permissions.';
+            $storedName = bin2hex(random_bytes(16)) . '.' . $extension;
+            $storagePath = $sid . '/assessment_docs/' . $category . '/' . $storedName;
+            $mimeType = sb_mime_type_for_extension($extension);
+            $sha256 = hash_file('sha256', $upload['tmp_name']);
+            $fileSize = (int)$upload['size'];
+
+            try {
+                $existingDup = $supabase->selectOne('assessment_files', array(
+                    'select' => 'id,original_name',
+                    'sid' => 'eq.' . $sid,
+                    'category' => 'eq.' . $category,
+                    'sha256' => 'eq.' . $sha256,
+                ));
+                if ($existingDup) {
+                    $message = 'This file (“' . $existingDup['original_name'] . '”) is already uploaded in this category.';
                     $messageType = 'danger';
                 } else {
+                    $supabase->storageUpload('course-files', $storagePath, $upload['tmp_name'], $mimeType, false);
                     try {
-                        $statement = $db->prepare("INSERT INTO assessment_files (sid, category, original_name, stored_name, uploaded_by) VALUES (?, ?, ?, ?, ?)");
-                        $statement->bind_param('isssi', $sid, $category, $originalName, $storedName, $userId);
-                        $statement->execute();
-                        $statement->close();
-                        $_SESSION['assessment_csrf'] = bin2hex(random_bytes(32));
-                        header("Location:index.php?uploaded=1");
-                        exit;
-                    } catch (mysqli_sql_exception $exception) {
-                        if (is_file($storedPath)) unlink($storedPath);
-                        $message = 'The upload could not be recorded. Please try again.';
-                        $messageType = 'danger';
+                        $supabase->insert('assessment_files', array(
+                            'sid' => $sid,
+                            'category' => $category,
+                            'original_name' => substr($originalName, 0, 255),
+                            'stored_name' => $storedName,
+                            'file_type' => $mimeType,
+                            'file_size' => $fileSize,
+                            'storage_bucket' => 'course-files',
+                            'storage_path' => $storagePath,
+                            'sha256' => $sha256,
+                            'uploaded_by' => $userId,
+                        ));
+                    } catch (Throwable $dbErr) {
+                        try {
+                            $supabase->storageDelete('course-files', $storagePath);
+                        } catch (Throwable $ignore) {
+                        }
+                        throw $dbErr;
                     }
+                    $_SESSION['assessment_csrf'] = bin2hex(random_bytes(32));
+                    header('Location: index.php?uploaded=1');
+                    exit;
                 }
+            } catch (Throwable $exception) {
+                error_log('Assessment document upload failed: ' . $exception->getMessage());
+                $message = 'The upload failed: ' . $exception->getMessage();
+                $messageType = 'danger';
             }
         }
     }
 }
 
 if (isset($_GET['uploaded'])) {
-    $message = 'Your assessment sheet was uploaded.';
+    $message = 'Your assessment sheet was uploaded and stored in Supabase Storage.';
+} elseif (isset($_GET['deleted'])) {
+    $message = 'Assessment file deleted from Supabase Storage.';
 }
 
 $filesByCategory = array_fill_keys(array_keys($categories), array());
-$statement = $db->prepare("SELECT id, category, original_name, uploaded_at FROM assessment_files WHERE sid = ? ORDER BY uploaded_at DESC, id DESC");
-$statement->bind_param('i', $sid);
-$statement->execute();
-$results = $statement->get_result();
-while ($fileRecord = $results->fetch_assoc()) {
-    if (isset($filesByCategory[$fileRecord['category']])) {
-        $filesByCategory[$fileRecord['category']][] = $fileRecord;
+try {
+    $rows = $supabase->select('assessment_files', array(
+        'select' => 'id,category,original_name,file_size,uploaded_at',
+        'sid' => 'eq.' . $sid,
+        'order' => 'uploaded_at.desc,id.desc',
+    ));
+    foreach ($rows as $fileRecord) {
+        if (isset($filesByCategory[$fileRecord['category']])) {
+            $filesByCategory[$fileRecord['category']][] = $fileRecord;
+        }
     }
+} catch (Throwable $exception) {
+    error_log('Fetch assessment files failed: ' . $exception->getMessage());
 }
-$statement->close();
 
 function assessment_h($value)
 {
@@ -216,12 +255,11 @@ function assessment_h($value)
 }
 
 if ($userType === 'admin') {
-    include("../header/admin_header.php");
+    include('../header/admin_header.php');
 } else {
-    include("../header/header.php");
+    include('../header/header.php');
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -287,7 +325,8 @@ if ($userType === 'admin') {
                     <?php foreach ($filesByCategory[$categoryKey] as $fileRecord) { ?>
                         <li>
                             <a href="index.php?download=<?php echo (int)$fileRecord['id']; ?>"><?php echo assessment_h($fileRecord['original_name']); ?></a>
-                            <small class="assessment-hint">Uploaded <?php echo assessment_h($fileRecord['uploaded_at']); ?></small>
+                            <small class="assessment-hint"><?php echo number_format(((int)$fileRecord['file_size']) / 1024, 1); ?> KB · Uploaded <?php echo assessment_h($fileRecord['uploaded_at']); ?></small>
+                            <a href="index.php?delete=<?php echo (int)$fileRecord['id']; ?>" class="text-danger" style="margin-left:8px;" onclick="return confirm('Delete this file from Supabase Storage?');">Delete</a>
                         </li>
                     <?php } ?>
                 </ul>

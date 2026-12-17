@@ -1,36 +1,57 @@
 <?php
 session_start();
-require("../db.php");
-// include ("../header/header.php");
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-$id = $_SESSION['userid'];
-if (isset($_POST['savepaper']))
-{
-    // echo $_POST['data'];
-    $data = $_POST['data'];
-    $paper_name = $_POST['paper_name'];
-    // $paper_id = 26;
+$id = (int)$_SESSION['userid'];
+$paper = '';
 
-    $exists = mysqli_num_rows(mysqli_query($db, "SELECT id from papers where user_id='$id' and type='$paper_name' "));
-
-    //echo $exists;
-    if ($exists) $qry = "UPDATE papers set paper='$data' where user_id='$id' and type='$paper_name' ";
-    else $qry = "INSERT INTO `papers`(`user_id`, `modified`, `type`, `paper`) VALUES ('$id', NOW(), '$paper_name', '$data')";
-
-    mysqli_query($db, $qry);
-    ?><script type="text/javascript">alert("Paper: <?php echo $paper_name; ?> Uploaded successfully");</script><?php
-
-    $paper_id = mysqli_fetch_assoc(mysqli_query($db, "SELECT id from papers where user_id='$id' and type='$paper_name' "))['id'];
-    header("Location:paper.php?paper_id=".$paper_id);
+if (isset($_POST['savepaper'])) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    $paper_name = trim(isset($_POST['paper_name']) ? (string)$_POST['paper_name'] : 'Question Paper');
+    if ($paper_name === '') {
+        $paper_name = 'Question Paper';
+    }
+    try {
+        $existing = $supabase->selectOne('papers', array(
+            'select' => 'id',
+            'user_id' => 'eq.' . $id,
+            'type' => 'eq.' . $paper_name,
+        ));
+        if ($existing) {
+            $supabase->update('papers', array('id' => 'eq.' . (int)$existing['id'], 'user_id' => 'eq.' . $id), array(
+                'paper' => $data,
+                'modified' => gmdate('c'),
+            ));
+            $paper_id = (int)$existing['id'];
+        } else {
+            $inserted = $supabase->insert('papers', array(
+                'user_id' => $id,
+                'modified' => gmdate('c'),
+                'type' => $paper_name,
+                'paper' => $data,
+            ));
+            $paper_id = !empty($inserted[0]['id']) ? (int)$inserted[0]['id'] : 0;
+        }
+        header('Location: paper.php?paper_id=' . $paper_id);
+        exit;
+    } catch (Throwable $exception) {
+        error_log('Save paper failed: ' . $exception->getMessage());
+    }
 }
 
-if (isset ($_GET['paper_id']))
-{
-    $paper_id = $_GET['paper_id'];
-    $qry = "SELECT * from papers where id='$paper_id' ";
-    $res = mysqli_query($db, $qry);
-    $row = mysqli_fetch_assoc($res);
-    $paper = $row['paper'];
+if (isset($_GET['paper_id'])) {
+    $paper_id = (int)$_GET['paper_id'];
+    try {
+        $row = $supabase->selectOne('papers', array(
+            'select' => 'id,paper',
+            'id' => 'eq.' . $paper_id,
+            'user_id' => 'eq.' . $id,
+        ));
+        $paper = $row ? (string)$row['paper'] : '';
+    } catch (Throwable $exception) {
+        $paper = '';
+    }
 }
 
 ?>

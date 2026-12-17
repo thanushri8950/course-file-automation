@@ -1,32 +1,32 @@
 <?php
 session_start();
-require("../db.php");
-// include ("../header/header.php");
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-// $data = $_POST['data'];
-$rid = $_GET['rid'];
+$rid = isset($_GET['rid']) ? (int)$_GET['rid'] : 0;
 
-if (isset($_POST['review']))
-{
-	$data = $_POST['data'];
-    // $paper_name = $_POST['paper_name'];
-    // $paper_id = 26;
-
-    // $exists = mysqli_num_rows(mysqli_query($db, "SELECT id from review where id='$rid' "));
-
-    $qry = "UPDATE review set review='$data' where id='$rid' ";
-    mysqli_query($db, $qry);
-    ?><script type="text/javascript">alert("Paper: <?php echo $paper_name; ?> Uploaded successfully");
-    window.location.href="review.php?rid=<?php echo $rid ?>";
-    </script><?php
-
+if (isset($_POST['review']) && $rid > 0) {
+    $reviewHtml = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        $supabase->update('review', array('id' => 'eq.' . $rid), array('review' => $reviewHtml));
+    } catch (Throwable $exception) {
+        error_log('Update review failed: ' . $exception->getMessage());
+    }
+    header('Location: review.php?rid=' . $rid);
+    exit;
 }
 
-$qry = "SELECT * from review where id='$rid' ";
-$res = mysqli_query($db, $qry);
-
-$data = mysqli_fetch_assoc($res);
-
+$data = array('review' => '');
+if ($rid > 0) {
+    try {
+        $row = $supabase->selectOne('review', array('select' => 'id,review', 'id' => 'eq.' . $rid));
+        if ($row) {
+            $data = $row;
+        }
+    } catch (Throwable $exception) {
+        error_log('Fetch review failed: ' . $exception->getMessage());
+    }
+}
 ?>
 
 <!DOCTYPE html>

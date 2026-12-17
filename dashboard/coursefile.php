@@ -1,24 +1,12 @@
 <?php
 session_start();
+require_once __DIR__ . '/../db.php';
 
-require "../db.php";
+sb_require_auth(null, '../login/index_login.php');
 
-if(!isset($_SESSION['userid'])) { header("Location:../login/index_login.php"); exit; }
-
-if (isset($_GET['sid']))
-{
+if (isset($_GET['sid'])) {
   $sid = (int)$_GET['sid'];
-  if (isset($_SESSION['usertype']) && $_SESSION['usertype'] === 'admin') {
-    $query = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ?");
-    $query->bind_param('i', $sid);
-  } else {
-    $query = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ? AND fid = ?");
-    $userId = (int)$_SESSION['userid'];
-    $query->bind_param('ii', $sid, $userId);
-  }
-  $query->execute();
-  $course = $query->get_result()->fetch_assoc();
-  $query->close();
+  $course = sb_verify_course_access($supabase, $sid);
 
   if (!$course) {
     header("Location:../dashboard/index.php");
@@ -26,13 +14,19 @@ if (isset($_GET['sid']))
   }
   $_SESSION['sid'] = $sid;
   $_SESSION['subject_name'] = $course['subject_name'];
+  $_SESSION['academic_year'] = $course['academic_year'];
   header("Location:coursefile.php");
   exit;
 }
 if (empty($_SESSION['sid'])) { header("Location:../dashboard/index.php"); exit; }
 $sid = (int)$_SESSION['sid'];
-$courseTitle = isset($_SESSION['subject_name']) ? (string)$_SESSION['subject_name'] : 'Course workspace';
-$data = ensure_course_status($db, $sid);
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+  header("Location:../dashboard/index.php");
+  exit;
+}
+$courseTitle = isset($courseAccess['subject_name']) ? (string)$courseAccess['subject_name'] : 'Course workspace';
+$data = ensure_course_status($supabase, $sid);
 $statusItems = array(
   array('label' => 'Individual time table', 'field' => 'individual_time_table', 'icon' => 'IT'),
   array('label' => 'Class time table', 'field' => 'class_time_table', 'icon' => 'CT'),

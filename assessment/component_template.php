@@ -6,12 +6,9 @@ require_once __DIR__ . '/lib/XlsxWorkbook.php';
 if (!isset($_SESSION['userid']) || !in_array(isset($_SESSION['usertype']) ? $_SESSION['usertype'] : '', array('admin', 'faculty'), true)) {
     http_response_code(403); exit('Sign in to download a template.');
 }
-$userId = (int)$_SESSION['userid'];
 $userType = $_SESSION['usertype'];
 $sid = ($userType === 'admin' && isset($_GET['sid'])) ? (int)$_GET['sid'] : (isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0);
-$access = $db->prepare($userType === 'admin' ? 'SELECT sid FROM subjects WHERE sid = ?' : 'SELECT sid FROM subjects WHERE sid = ? AND fid = ?');
-if ($userType === 'admin') $access->bind_param('i', $sid); else $access->bind_param('ii', $sid, $userId);
-$access->execute(); $allowed = $access->get_result()->fetch_assoc(); $access->close();
+$allowed = sb_verify_course_access($supabase, $sid);
 if (!$allowed) { http_response_code(403); exit('You do not have access to this course.'); }
 
 $kind = isset($_GET['kind']) ? $_GET['kind'] : '';

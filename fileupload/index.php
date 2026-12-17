@@ -1,158 +1,197 @@
 <?php
-// session_start();
-include ("../header/header.php");
-require("../db.php");
-
-if(!isset($_SESSION['userid'])) 
-{
-    ?><script type="text/javascript">window.location.href="../login/index_login.php"</script><?php
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
 }
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-$un = $_SESSION['username'];
-$sid = $_SESSION['sid'];
-$page = isset($_GET['page']) ? $_GET['page'] : '';
+$userId = (int)$_SESSION['userid'];
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$page = isset($_GET['page']) ? (string)$_GET['page'] : '';
 $validPages = array('individual_timetable', 'class_timetable', 'course_plan', 'lesson_plan', 'notes', 'co_po_attainment', 'bright_student', 'old_question_papers');
 if (!in_array($page, $validPages, true)) {
     http_response_code(400);
     exit('Invalid course file category.');
 }
-$sid = (int)$sid;
-$pagename = ucwords(preg_replace('/_/', " ", $page));
 
-
-if ($page == "individual_timetable")
-{
-    $qry = "SELECT individual_time_table from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['individual_time_table'];
-}
-else if ($page == "class_timetable")
-{
-    $qry = "SELECT class_time_table from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['class_time_table'];
-}
-else if ($page == "course_plan")
-{
-    $qry = "SELECT course_plan from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['course_plan'];
-}
-else if ($page == "lesson_plan")
-{
-    $qry = "SELECT lesson_plan from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['lesson_plan'];
-}
-else if ($page == "notes")
-{
-    $qry = "SELECT notes from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['notes'];
-}
-else if ($page == "co_po_attainment")
-{
-    $qry = "SELECT co_po from status where sid='$sid' ";
-    $sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['co_po'];
-}
-else if ($page == "bright_student" || $page == "old_question_papers")
-{
-    ?><style type="text/css">
-        #sta
-        {
-            display: none;
-        }
-    </style><?php
-}
-
-
-if (isset($_GET['send']))
-{
-    $value = $sta;
-    if(substr($sta, 0, 5) != "_req_") $value = "_req_".$value;
-    else $value = substr($sta, 5);
-    echo $value;
-    
-    if ($page == "individual_timetable")
-    {
-        $qry = "UPDATE status set individual_time_table='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    else if ($page == "class_timetable")
-    {
-        $qry = "UPDATE status set class_time_table='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    else if ($page == "lesson_plan")
-    {
-        $qry = "UPDATE status set lesson_plan='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    else if ($page == "course_plan")
-    {
-        $qry = "UPDATE status set course_plan='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    else if ($page == "notes")
-    {
-        $qry = "UPDATE status set notes='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    else if ($page == "co_po_attainment")
-    {
-        $qry = "UPDATE status set co_po='$value' where sid='$sid' ";
-        mysqli_query($db,$qry);
-    }
-    ?><script type="text/javascript">window.location.href="index.php?page=<?php echo $page ?>"</script><?php
-}
-
-
-
-if (isset($_POST['new_file']))
-{
-    $upload = isset($_FILES['file']) ? $_FILES['file'] : null;
-    $allowedTypes = array('pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif');
-    if (!$upload || $upload['error'] !== UPLOAD_ERR_OK || $upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) {
-        http_response_code(400);
-        exit('Choose a file smaller than 20 MB and try again.');
-    }
-    $extension = strtolower(pathinfo($upload['name'], PATHINFO_EXTENSION));
-    if (!in_array($extension, $allowedTypes, true) || !is_uploaded_file($upload['tmp_name'])) {
-        http_response_code(400);
-        exit('This file type is not supported. Use PDF, Office documents, or an image.');
-    }
-    $baseName = pathinfo(basename(str_replace('\\', '/', $upload['name'])), PATHINFO_FILENAME);
-    $safeName = trim(substr(preg_replace('/[^A-Za-z0-9_-]+/', '_', $baseName), 0, 80), '_-');
-    if ($safeName === '') $safeName = 'course_file';
-    $targetDirectory = __DIR__ . '/uploads/' . $page;
-    if (!is_dir($targetDirectory) && !mkdir($targetDirectory, 0750, true) && !is_dir($targetDirectory)) {
-        http_response_code(500);
-        exit('The upload folder could not be created.');
-    }
-    $destination = $targetDirectory . '/' . $sid . '_' . $safeName . '.' . $extension;
-    if (!move_uploaded_file($upload['tmp_name'], $destination)) {
-        http_response_code(500);
-        exit('The file could not be saved. Please try again.');
-    }
-    echo '<script>window.location.replace("index.php?page=' . $page . '&uploaded=1");</script>';
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
     exit;
 }
-if (isset($_GET['delete']))
-{
-    if (count(glob($_GET['delete']))) unlink ($_GET['delete']);
-    ?><script type="text/javascript">window.location.href="index.php?page=<?php echo $page ?>";</script><?php
+
+$pagename = ucwords(str_replace('_', ' ', $page));
+$statusColumnMap = array(
+    'individual_timetable' => 'individual_time_table',
+    'class_timetable' => 'class_time_table',
+    'course_plan' => 'course_plan',
+    'lesson_plan' => 'lesson_plan',
+    'notes' => 'notes',
+    'co_po_attainment' => 'co_po',
+);
+
+$statusRow = ensure_course_status($supabase, $sid);
+$sta = isset($statusColumnMap[$page]) && isset($statusRow[$statusColumnMap[$page]]) ? (string)$statusRow[$statusColumnMap[$page]] : '';
+
+if (isset($_GET['send']) && isset($statusColumnMap[$page])) {
+    $col = $statusColumnMap[$page];
+    $value = (substr($sta, 0, 5) !== '_req_') ? ('_req_' . $sta) : substr($sta, 5);
+    try {
+        $supabase->update('status', array('sid' => 'eq.' . $sid), array($col => $value));
+    } catch (Throwable $exception) {
+        error_log('Status update failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php?page=' . rawurlencode($page));
+    exit;
 }
-if (isset($_POST['rename']))
-{
-    $old_path = $_POST['old_name'];
-    $new_name = $_POST['new_name'];
-    $filetype = pathinfo($old_path,PATHINFO_EXTENSION);
 
-    rename($old_path, "uploads/".$page."/".$sid."_".$new_name.".".$filetype);
-
-    ?><script type="text/javascript">window.location.href="index.php?page=<?php echo $page ?>";</script><?php
+$uploadError = '';
+$uploadSuccess = '';
+if (isset($_GET['uploaded'])) {
+    $uploadSuccess = 'File uploaded and persisted in Supabase Storage.';
+} elseif (isset($_GET['deleted'])) {
+    $uploadSuccess = 'File deleted from Supabase Storage and database.';
+} elseif (isset($_GET['renamed'])) {
+    $uploadSuccess = 'File renamed successfully.';
 }
 
-$fileType = pathinfo("uploads/$page/".$sid,PATHINFO_EXTENSION);
-$file = glob ("./uploads/$page/$sid.*");
+if (isset($_POST['new_file'])) {
+    $upload = isset($_FILES['file']) ? $_FILES['file'] : null;
+    $allowedTypes = array('pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif');
+    if (!$upload || !isset($upload['error']) || $upload['error'] !== UPLOAD_ERR_OK || $upload['size'] <= 0 || $upload['size'] > 20 * 1024 * 1024) {
+        $uploadError = 'Choose a valid file smaller than 20 MB and try again.';
+    } else {
+        $originalName = basename(str_replace('\\', '/', (string)$upload['name']));
+        $extension = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
+        if (!in_array($extension, $allowedTypes, true) || !is_uploaded_file($upload['tmp_name'])) {
+            $uploadError = 'This file type is not supported. Use PDF, Office documents, or an image.';
+        } else {
+            $sha256 = hash_file('sha256', $upload['tmp_name']);
+            $fileSize = (int)$upload['size'];
+            $mimeType = sb_mime_type_for_extension($extension);
+            $safeBase = trim(substr(preg_replace('/[^A-Za-z0-9_-]+/', '_', pathinfo($originalName, PATHINFO_FILENAME)), 0, 80), '_-');
+            if ($safeBase === '') {
+                $safeBase = 'course_file';
+            }
+            $storagePath = $sid . '/course_file/' . $page . '/' . bin2hex(random_bytes(16)) . '_' . $safeBase . '.' . $extension;
 
+            try {
+                // Prevent duplicate file entry for identical content in the same course/category.
+                $existingDup = $supabase->selectOne('course_files', array(
+                    'select' => 'id,original_name',
+                    'sid' => 'eq.' . $sid,
+                    'module' => 'eq.course_file',
+                    'category' => 'eq.' . $page,
+                    'sha256' => 'eq.' . $sha256,
+                ));
+                if ($existingDup) {
+                    $uploadError = 'This exact file (“' . $existingDup['original_name'] . '”) is already uploaded in this section.';
+                } else {
+                    $supabase->storageUpload('course-files', $storagePath, $upload['tmp_name'], $mimeType, false);
+                    try {
+                        $supabase->insert('course_files', array(
+                            'sid' => $sid,
+                            'faculty_id' => $userId,
+                            'module' => 'course_file',
+                            'category' => $page,
+                            'slot' => '',
+                            'original_name' => substr($originalName, 0, 255),
+                            'file_type' => $mimeType,
+                            'file_size' => $fileSize,
+                            'storage_bucket' => 'course-files',
+                            'storage_path' => $storagePath,
+                            'sha256' => $sha256,
+                        ));
+                    } catch (Throwable $dbException) {
+                        // Roll back storage object so DB and Storage remain consistent.
+                        try {
+                            $supabase->storageDelete('course-files', $storagePath);
+                        } catch (Throwable $cleanupErr) {
+                            error_log('Storage rollback failed: ' . $cleanupErr->getMessage());
+                        }
+                        throw $dbException;
+                    }
+                    header('Location: index.php?page=' . rawurlencode($page) . '&uploaded=1');
+                    exit;
+                }
+            } catch (Throwable $exception) {
+                error_log('Course file upload failed: ' . $exception->getMessage());
+                $uploadError = 'Upload failed: ' . $exception->getMessage();
+            }
+        }
+    }
+}
+
+if (isset($_GET['delete_id'])) {
+    $deleteId = (int)$_GET['delete_id'];
+    if ($deleteId > 0) {
+        try {
+            $fileRec = $supabase->selectOne('course_files', array(
+                'select' => 'id,storage_bucket,storage_path',
+                'id' => 'eq.' . $deleteId,
+                'sid' => 'eq.' . $sid,
+                'module' => 'eq.course_file',
+                'category' => 'eq.' . $page,
+            ));
+            if ($fileRec) {
+                $bucket = !empty($fileRec['storage_bucket']) ? (string)$fileRec['storage_bucket'] : 'course-files';
+                $supabase->storageDelete($bucket, (string)$fileRec['storage_path']);
+                $supabase->delete('course_files', array('id' => 'eq.' . $deleteId, 'sid' => 'eq.' . $sid));
+            }
+            header('Location: index.php?page=' . rawurlencode($page) . '&deleted=1');
+            exit;
+        } catch (Throwable $exception) {
+            error_log('Course file delete failed: ' . $exception->getMessage());
+            $uploadError = 'Could not delete file: ' . $exception->getMessage();
+        }
+    }
+}
+
+if (isset($_POST['rename'])) {
+    $fileId = isset($_POST['file_id']) ? (int)$_POST['file_id'] : 0;
+    $newNameInput = trim(isset($_POST['new_name']) ? (string)$_POST['new_name'] : '');
+    if ($fileId > 0 && $newNameInput !== '') {
+        try {
+            $fileRec = $supabase->selectOne('course_files', array(
+                'select' => 'id,original_name',
+                'id' => 'eq.' . $fileId,
+                'sid' => 'eq.' . $sid,
+            ));
+            if ($fileRec) {
+                $ext = pathinfo((string)$fileRec['original_name'], PATHINFO_EXTENSION);
+                $safeNew = trim(preg_replace('/[^A-Za-z0-9._ -]+/', '_', pathinfo($newNameInput, PATHINFO_FILENAME)));
+                if ($safeNew !== '') {
+                    $finalName = $ext !== '' ? ($safeNew . '.' . $ext) : $safeNew;
+                    $supabase->update('course_files', array('id' => 'eq.' . $fileId, 'sid' => 'eq.' . $sid), array(
+                        'original_name' => substr($finalName, 0, 255),
+                    ));
+                    header('Location: index.php?page=' . rawurlencode($page) . '&renamed=1');
+                    exit;
+                }
+            }
+        } catch (Throwable $exception) {
+            error_log('File rename failed: ' . $exception->getMessage());
+            $uploadError = 'Could not rename file.';
+        }
+    }
+}
+
+$files = array();
+try {
+    $files = $supabase->select('course_files', array(
+        'select' => 'id,original_name,file_type,file_size,uploaded_at',
+        'sid' => 'eq.' . $sid,
+        'module' => 'eq.course_file',
+        'category' => 'eq.' . $page,
+        'order' => 'uploaded_at.desc,id.desc',
+    ));
+} catch (Throwable $exception) {
+    error_log('List course files failed: ' . $exception->getMessage());
+    $uploadError = $uploadError !== '' ? $uploadError : 'Could not load uploaded files from Supabase.';
+}
+
+include('../header/header.php');
 ?>
-
 <!DOCTYPE html>
 <html>
     <head>
@@ -167,166 +206,76 @@ $file = glob ("./uploads/$page/$sid.*");
         <style type="text/css">
             .card_box
             {
-                /*border-radius: 7px;*/
-                /*box-shadow: 0 10px 15px rgba(0,0,0,0.3);*/
-                height: 200px;
-                width: 160px; 
+                height: 220px;
+                width: 180px;
                 padding: 0;
-                margin-left: 100px;
-                margin-bottom: 50px;
+                margin-left: 60px;
+                margin-bottom: 40px;
+                text-align: center;
             }
             .card_box img
             {
                 cursor: pointer;
-                height: 160px;
-                width: 160px;
+                height: 150px;
+                width: 150px;
             }
-
             .card_upload {
                 background-color: white;
                 border-radius: 7px;
                 box-shadow: 0 15px 20px rgba(0,0,0,0.3);
-                padding: 10px 20px;
-                width: 500px;
-                padding-bottom: 6px;
+                padding: 15px 20px;
+                width: 520px;
             }
-            .img
-            {
-                height: 300px;
-                width:  300px;
-            }
-            #sidebar
-            {
-                padding-left: 20px;
-            }
-            #sidebar.active {
-              margin-left: -275px;
-            }
-            ul
-            {
-                list-style: none;
-            }
-
-            .modal-dialog 
-            {
-                width: 90%;
-            }
-            iframe
-            {
-                height:600px;
-                width: 100%;
-                overflow: hidden;
-            }
-            
-            
+            #sidebar { padding-left: 20px; }
+            #sidebar.active { margin-left: -275px; }
+            ul { list-style: none; }
+            .modal-dialog { width: 90%; }
+            iframe { height:600px; width: 100%; overflow: hidden; }
         </style>
     </head>
     <body>
+        <?php if (!isset($statusColumnMap[$page])) { ?>
+            <style type="text/css">#sta { display: none; }</style>
+        <?php } ?>
 
-        <h3 style="margin: 0;margin-top: 20px;text-align: center; padding-bottom: 40px;"><?php echo $pagename ?></h3>
+        <h3 style="margin: 0;margin-top: 20px;text-align: center; padding-bottom: 30px;"><?php echo htmlspecialchars($pagename, ENT_QUOTES, 'UTF-8'); ?></h3>
         <div class="container card_upload">
-            <?php if (isset($_GET['uploaded'])) { ?><div class="alert alert-success" role="status">File uploaded successfully.</div><?php } ?>
-            <form class="sjc-upload-form" data-auto-upload="1" method="post" action="" enctype="multipart/form-data">
+            <?php if ($uploadSuccess !== '') { ?><div class="alert alert-success" role="status"><?php echo htmlspecialchars($uploadSuccess, ENT_QUOTES, 'UTF-8'); ?></div><?php } ?>
+            <?php if ($uploadError !== '') { ?><div class="alert alert-danger" role="alert"><?php echo htmlspecialchars($uploadError, ENT_QUOTES, 'UTF-8'); ?></div><?php } ?>
+            <form class="sjc-upload-form" data-auto-upload="1" method="post" action="index.php?page=<?php echo rawurlencode($page); ?>" enctype="multipart/form-data">
                 <label class="sjc-dropzone" for="new_file_select">
                     <strong>Drop a file here or choose a file</strong>
-                    <span class="sjc-upload-status">The file name is added automatically. Maximum size: 20 MB.</span>
+                    <span class="sjc-upload-status">PDF, Word, Excel, PowerPoint, or images. Maximum size: 20 MB.</span>
                     <input type="file" name="file" id="new_file_select" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif" required>
                 </label>
-                <input id="newfile_submit" type="submit" name="new_file" value="Upload" hidden>
+                <input type="hidden" name="new_file" value="1">
+                <input id="newfile_submit" type="submit" name="new_file_btn" value="Upload" hidden>
             </form>
         </div>
 
-        <?php
-            $files = glob("uploads/".$page."/".$sid."_*");
-            $file_count = count($files);
-        ?>
-        <!-- List -->
         <div class="container mt-4" style="margin-top: 40px;">
-            
             <div class="row">
-                <?php for ($i=0;$i<$file_count;$i++) { 
-                    $name_index = strpos($files[$i], $sid."_");
-                    $name = substr($files[$i], $name_index+strlen($sid)+1);
-
-                ?>
-
-                <div class="col-sm-4 card_box">
-                    <img src="defaults/file.png" path="<?php echo $files[$i] ?>" onclick="loadmodel($(this).attr('path'))">
-                    <p style="text-align: center;padding-top: 10px;"><?php echo $name; ?></p>
-                </div>
-
+                <?php if (count($files) === 0) { ?>
+                    <p style="text-align:center;color:#666;">No files uploaded in this section yet.</p>
                 <?php } ?>
-                
-            </div>
-
-        </div>
-
-        <!-- <div aria-hidden="true" aria-labelledby="myModalLabel" class="modal fade" id="modalIMG" role="dialog" tabindex="-1">
-            <div class="modal-dialog modal-lg" role="document">
-                <div class="modal-content">
-                    <div class="modal-body mb-0 p-0">
-                        <img src="uploads/class_timetable/3.png" alt="" style="width:100%">
-                    </div>
-                    <div class="modal-footer">
-                        <div><a href="uploads/class_timetable/3.png" target="_blank">Download</a></div>
-                        <button class="btn btn-outline-primary btn-rounded btn-md ml-4 text-center" data-dismiss="modal" type="button">Close</button>
-                    </div>
+                <?php foreach ($files as $fileRec) { ?>
+                <div class="col-sm-4 card_box">
+                    <img src="defaults/file.png" alt="File" onclick="loadmodel(<?php echo (int)$fileRec['id']; ?>)">
+                    <p style="text-align: center;padding-top: 8px;margin-bottom:2px;word-break:break-word;"><?php echo htmlspecialchars($fileRec['original_name'], ENT_QUOTES, 'UTF-8'); ?></p>
+                    <small style="color:#666;"><?php echo number_format(((int)$fileRec['file_size']) / 1024, 1); ?> KB</small>
                 </div>
+                <?php } ?>
             </div>
-        </div> -->
+        </div>
 
         <div id="file_view_model"></div>
 
-
-        <!-- Sent to Admin -->
-
-
         <style type="text/css">
-            #sta
-            {
-                position: fixed;
-                bottom: 30px;
-                right: 30px;
-                text-align: center;
-            }
-            #sta_btn
-            {
-                border-radius: 50%;
-                /*background-color: rgb(52, 69, 200);*/
-                height: 50px;
-                width: 50px;
-                padding-top: 10px;
-                border: 1px solid black;
-                cursor: pointer;    
-            }
-            #sta_head
-            {
-                position: fixed;
-                text-align: left;
-                padding: 5px;
-                background-color: white;
-                bottom: 40px;
-                right: 100px;
-                width: 250px;
-                border: 1px solid black;
-                border-radius: 5px;
-            }
-            #sta_desc
-            {
-                position: fixed;
-                text-align: left;
-                padding: 5px 5px 55px 5px;
-                background-color: white;
-                bottom: 40px;
-                right: 100px;
-                width: 250px;
-                border: 1px solid black;
-                border-radius: 5px;
-            }
-            #sta_msg
-            {
-                display: none;
-            }
+            #sta { position: fixed; bottom: 30px; right: 30px; text-align: center; }
+            #sta_btn { border-radius: 50%; height: 50px; width: 50px; padding-top: 10px; border: 1px solid black; cursor: pointer; }
+            #sta_head { position: fixed; text-align: left; padding: 5px; background-color: white; bottom: 40px; right: 100px; width: 250px; border: 1px solid black; border-radius: 5px; }
+            #sta_desc { position: fixed; text-align: left; padding: 5px 5px 55px 5px; background-color: white; bottom: 40px; right: 100px; width: 250px; border: 1px solid black; border-radius: 5px; }
+            #sta_msg { display: none; }
         </style>
 
         <div id="sta">
@@ -334,39 +283,29 @@ $file = glob ("./uploads/$page/$sid.*");
             <div id="sta_msg">
                 <div id="sta_desc">
                     <div id="sta_head">
-                        Status : 
+                        Status :
                         <?php
-                            if(substr($sta, 0, 5) == "_req_") echo "Requested"; 
-                            else if(strpos($sta, 'Completed') !== false) echo "Completed"; 
+                            if (substr($sta, 0, 5) == "_req_") echo "Requested";
+                            elseif (strpos($sta, 'Completed') !== false) echo "Completed";
                             else echo "Remarks Given by Admin";
                         ?>
                         <br>
-                        <!-- <button style="float: right;" onclick="window.location.href='<?php echo "index.php?page=".$page."&unsend" ?>' ">Unsend Request</button> -->
-                        <button style="float: right; margin-right: 10px;"  onclick="window.location.href='<?php echo "index.php?page=".$page."&send" ?>' "><?php if(substr($sta, 0, 5) != "_req_") echo "Send"; else echo "Unsend"; ?> Request</button>
+                        <button style="float: right; margin-right: 10px;" onclick="window.location.href='<?php echo "index.php?page=" . rawurlencode($page) . "&send=1"; ?>'"><?php echo (substr($sta, 0, 5) != "_req_") ? "Send" : "Unsend"; ?> Request</button>
                     </div>
-                    <?php 
-                        if(substr($sta, 0, 5) == "_req_") echo substr($sta, 5);
-                        else echo $sta;
+                    <?php
+                        if (substr($sta, 0, 5) == "_req_") echo htmlspecialchars(substr($sta, 5), ENT_QUOTES, 'UTF-8');
+                        else echo htmlspecialchars($sta, ENT_QUOTES, 'UTF-8');
                     ?>
                 </div>
             </div>
         </div>
         <script>
-            $('#sta').click(()=> {
-                $('#sta_msg').toggle();
-            });
-        </script>
-        <!-- end  -->
-
-        <script type="text/javascript">
-            function loadmodel(path)
-            {
-                $('#file_view_model').load("load_file_model.php?page=<?php echo $page ?>&path="+encodeURIComponent(path),{},()=>{
+            $('#sta').click(() => { $('#sta_msg').toggle(); });
+            function loadmodel(fileId) {
+                $('#file_view_model').load("load_file_model.php?page=<?php echo rawurlencode($page); ?>&id=" + encodeURIComponent(fileId), {}, () => {
                     $('#myModalLabel').modal('show');
                 });
             }
         </script>
-
-
     </body>
 </html>

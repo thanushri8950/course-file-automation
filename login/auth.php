@@ -1,54 +1,55 @@
 <?php
-
-session_start();
-
-require("../db.php");
-
-if (isset($_POST['login']))
-{
-	$username = isset($_POST['username']) ? trim($_POST['username']) : '';
-	$password = isset($_POST['password']) ? (string)$_POST['password'] : '';
-	$query = $db->prepare("SELECT userid, username, name, email, password, usertype FROM users WHERE username = ? LIMIT 1");
-	if ($query) {
-		$query->bind_param('s', $username);
-		$query->execute();
-		$result = $query->get_result();
-		$row = $result ? $result->fetch_assoc() : null;
-		$query->close();
-	} else {
-		$row = null;
-	}
-
-	// Existing sample accounts use plain-text passwords; keep them working while
-	// comparing the submitted password without placing it in a SQL query.
-	$storedPassword = $row ? (string)$row['password'] : '';
-	$passwordWasHashed = $row && password_verify($password, $storedPassword);
-	$passwordMatches = $passwordWasHashed || ($row && hash_equals($storedPassword, $password));
-	if ($passwordMatches && in_array($row['usertype'], array('faculty', 'admin'), true)) {
-		// Upgrade legacy plaintext sample accounts to password_hash after a successful login.
-		if (!$passwordWasHashed) {
-			$upgradeHash = password_hash($password, PASSWORD_DEFAULT);
-			$upgrade = $db->prepare('UPDATE users SET password = ? WHERE userid = ?');
-			if ($upgrade) { $upgrade->bind_param('si', $upgradeHash, $row['userid']); $upgrade->execute(); $upgrade->close(); }
-		}
-		session_regenerate_id(true);
-		$_SESSION['userid'] = (int)$row['userid'];
-		$_SESSION['username'] = $row['username'];
-		$_SESSION['name'] = $row['name'];
-		$_SESSION['email'] = $row['email'];
-		$_SESSION['usertype'] = $row['usertype'];
-
-		if ($row['usertype'] === 'admin') {
-			$_SESSION['admin_name'] = $row['name'];
-			$_SESSION['is_admin'] = true;
-			header("Location:../admin/");
-		} else {
-			header("Location:../dashboard/");
-		}
-		exit;
-	}
-	header("Location:index_login.php?error=invalid_details");
-	exit;
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
 }
 
-?>
+require_once __DIR__ . '/../db.php';
+
+if (isset($_POST['login'])) {
+    $username = isset($_POST['username']) ? trim((string)$_POST['username']) : '';
+    $password = isset($_POST['password']) ? (string)$_POST['password'] : '';
+
+    if ($username === '' || $password === '') {
+        header('Location: index_login.php?error=invalid_details');
+        exit;
+    }
+
+    try {
+        $auth = $supabase->loginWithPassword($username, $password);
+        $profile = isset($auth['profile']) && is_array($auth['profile']) ? $auth['profile'] : array();
+        $userType = isset($profile['usertype']) ? (string)$profile['usertype'] : '';
+
+        if (empty($auth['access_token']) || empty($profile['userid']) || !in_array($userType, array('admin', 'faculty'), true)) {
+            header('Location: index_login.php?error=invalid_details');
+            exit;
+        }
+
+        session_regenerate_id(true);
+        $_SESSION['userid'] = (int)$profile['userid'];
+        $_SESSION['auth_user_id'] = isset($profile['auth_user_id']) ? (string)$profile['auth_user_id'] : '';
+        $_SESSION['username'] = (string)$profile['username'];
+        $_SESSION['name'] = (string)$profile['name'];
+        $_SESSION['email'] = (string)$profile['email'];
+        $_SESSION['usertype'] = $userType;
+        $_SESSION['sb_access_token'] = (string)$auth['access_token'];
+        $_SESSION['sb_refresh_token'] = isset($auth['refresh_token']) ? (string)$auth['refresh_token'] : '';
+        $_SESSION['sb_expires_at'] = isset($auth['expires_at']) ? (int)$auth['expires_at'] : 0;
+
+        if ($userType === 'admin') {
+            $_SESSION['admin_name'] = (string)$profile['name'];
+            $_SESSION['is_admin'] = true;
+            header('Location: ../admin/');
+        } else {
+            unset($_SESSION['admin_name'], $_SESSION['is_admin']);
+            header('Location: ../dashboard/');
+        }
+        exit;
+    } catch (Throwable $exception) {
+        error_log('Supabase login failed: ' . $exception->getMessage());
+        header('Location: index_login.php?error=invalid_details');
+        exit;
+    }
+}
+
+header('Location: index_login.php');
+exit;

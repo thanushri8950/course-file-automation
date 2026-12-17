@@ -2,20 +2,20 @@
 session_start();
 require_once __DIR__ . '/../db.php';
 require_once __DIR__ . '/../assessment/lib/schema.php';
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-    header('Location:../login/index_login.php');
-    exit;
+
+sb_require_auth('admin', '../login/index_login.php');
+
+$userCount = 0;
+$courseCount = 0;
+$runCount = 0;
+try {
+    $userCount = $supabase->count('users');
+    $courseCount = $supabase->count('subjects');
+    $runCount = $supabase->count('assessment_run_state', array('status' => 'eq.complete'));
+} catch (Throwable $exception) {
+    error_log('Admin home stats error: ' . $exception->getMessage());
 }
-function admin_home_count(mysqli $db, $sql) {
-    $query = $db->prepare($sql);
-    if (!$query || !$query->execute()) return 0;
-    $row = $query->get_result()->fetch_assoc();
-    $query->close();
-    return $row ? (int)$row['total'] : 0;
-}
-$userCount = admin_home_count($db, 'SELECT COUNT(*) AS total FROM users');
-$courseCount = admin_home_count($db, 'SELECT COUNT(*) AS total FROM subjects');
-$runCount = admin_home_count($db, "SELECT COUNT(*) AS total FROM assessment_run_state WHERE status = 'complete'");
+
 include __DIR__ . '/../header/admin_header.php';
 ?>
 <!DOCTYPE html>
@@ -44,12 +44,12 @@ include __DIR__ . '/../header/admin_header.php';
     <h1>Admin dashboard</h1>
     <p class="admin-home-intro">Manage faculty, course assignments, and assessment runs.</p>
     <section class="admin-stats" aria-label="Project statistics">
-        <article class="admin-stat"><span>Users</span><strong><?php echo $userCount; ?></strong></article>
-        <article class="admin-stat"><span>Courses</span><strong><?php echo $courseCount; ?></strong></article>
-        <article class="admin-stat"><span>Completed assessment runs</span><strong><?php echo $runCount; ?></strong></article>
+        <article class="admin-stat"><span>Users</span><strong><?php echo (int)$userCount; ?></strong></article>
+        <article class="admin-stat"><span>Courses</span><strong><?php echo (int)$courseCount; ?></strong></article>
+        <article class="admin-stat"><span>Completed assessment runs</span><strong><?php echo (int)$runCount; ?></strong></article>
     </section>
     <section class="admin-shortcuts" aria-label="Admin actions">
-        <article class="admin-shortcut"><a href="adduser.php">Add User</a><p>Create a faculty login for the demo.</p></article>
+        <article class="admin-shortcut"><a href="adduser.php">Add User</a><p>Create a faculty login in Supabase Auth and Postgres.</p></article>
         <article class="admin-shortcut"><a href="assign.php">Assign Lecturer</a><p>Assign a course code, academic year, and faculty member.</p></article>
         <article class="admin-shortcut"><a href="editable.php">Manage Courses</a><p>Review existing course assignments.</p></article>
         <article class="admin-shortcut"><a href="../assessment/admin.php">Course Assessments</a><p>Open a course assessment workspace.</p></article>

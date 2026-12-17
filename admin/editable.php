@@ -1,31 +1,41 @@
-<?php include("../header/admin_header.php") ?>
-
 <?php
-require "../db.php";
+require_once __DIR__ . '/../header/admin_header.php';
 
-$selectedYear = isset($_GET['acyear']) ? trim($_GET['acyear']) : '';
+$selectedYear = isset($_GET['acyear']) ? trim((string)$_GET['acyear']) : '';
 $notice = isset($_GET['updated']) ? 'Faculty details updated for this subject.' : '';
 
-if (isset($_GET['del_sid']))
-{
+if (isset($_GET['del_sid'])) {
   $sidToDelete = (int)$_GET['del_sid'];
-  $delete = $db->prepare("DELETE FROM subjects WHERE sid = ?");
-  $delete->bind_param('i', $sidToDelete);
-  $delete->execute();
-  $delete->close();
+  if ($sidToDelete > 0) {
+    try {
+      $supabase->delete('subjects', array('sid' => 'eq.' . $sidToDelete));
+    } catch (Throwable $exception) {
+      error_log('Delete course failed: ' . $exception->getMessage());
+    }
+  }
 }
 
-$ay = mysqli_query($db, "SELECT DISTINCT academic_year FROM subjects ORDER BY academic_year DESC");
-
-if ($selectedYear !== '')
-{
-  $query = $db->prepare("SELECT s.*, u.name AS account_name, u.userid, COALESCE(NULLIF(s.faculty_name, ''), u.name) AS display_faculty_name FROM subjects s INNER JOIN users u ON u.userid = s.fid WHERE s.academic_year = ? ORDER BY s.section");
-  $query->bind_param('s', $selectedYear);
-  $query->execute();
-  $res = $query->get_result();
-  $query->close();
+$ay = array();
+$res = array();
+try {
+  $yearRows = $supabase->select('subjects', array('select' => 'academic_year', 'order' => 'academic_year.desc'));
+  $seenYears = array();
+  foreach ($yearRows as $yr) {
+    if (!empty($yr['academic_year']) && !isset($seenYears[$yr['academic_year']])) {
+      $seenYears[$yr['academic_year']] = true;
+      $ay[] = $yr['academic_year'];
+    }
+  }
+  if ($selectedYear !== '') {
+    $res = $supabase->select('subjects', array(
+      'select' => '*,users!subjects_fid_fkey(userid,name)',
+      'academic_year' => 'eq.' . $selectedYear,
+      'order' => 'section.asc',
+    ));
+  }
+} catch (Throwable $exception) {
+  error_log('Editable courses load failed: ' . $exception->getMessage());
 }
-
 ?>
 
 <!DOCTYPE html>
@@ -200,8 +210,8 @@ input[name="get"]
   <label for="academic-year-select">Academic year</label>
   <select id="academic-year-select" name="acyear" required onchange="this.form.submit()">
     <option value="">Select academic year</option>
-    <?php while($row = mysqli_fetch_assoc($ay)) { ?>
-      <option value="<?php echo htmlspecialchars($row['academic_year'], ENT_QUOTES, 'UTF-8') ?>" <?php echo ($selectedYear === $row['academic_year']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($row['academic_year'], ENT_QUOTES, 'UTF-8') ?></option>
+    <?php foreach ($ay as $ayValue) { ?>
+      <option value="<?php echo htmlspecialchars($ayValue, ENT_QUOTES, 'UTF-8') ?>" <?php echo ($selectedYear === $ayValue) ? 'selected' : ''; ?>><?php echo htmlspecialchars($ayValue, ENT_QUOTES, 'UTF-8') ?></option>
     <?php } ?>
   </select>
   </div>
@@ -227,9 +237,12 @@ input[name="get"]
   </tr></thead>
   <tbody>
 
-  <?php if (isset($res)) while($row = mysqli_fetch_assoc($res)) { ?>
+  <?php foreach ($res as $row) {
+    $accountName = isset($row['users']['name']) ? $row['users']['name'] : '';
+    $displayFacultyName = trim((string)$row['faculty_name']) !== '' ? $row['faculty_name'] : $accountName;
+  ?>
   <tr>
-    <td data-label="Faculty"><?php echo htmlspecialchars($row['display_faculty_name'], ENT_QUOTES, 'UTF-8') ?></td>
+    <td data-label="Faculty"><?php echo htmlspecialchars($displayFacultyName, ENT_QUOTES, 'UTF-8') ?></td>
     <td data-label="Faculty details"><a href="faculty.php?sid=<?php echo (int)$row['sid'] ?>&amp;acyear=<?php echo rawurlencode($selectedYear) ?>">Edit details</a></td>
     <td data-label="Subject"><?php echo htmlspecialchars($row['subject_name'], ENT_QUOTES, 'UTF-8') ?></td>
     <td data-label="Department"><?php echo htmlspecialchars($row['department'], ENT_QUOTES, 'UTF-8') ?></td>

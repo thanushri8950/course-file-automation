@@ -1,17 +1,19 @@
 <?php
+session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-    require("../db.php");
-    // include ("../header/header.php");
-
-    $paper_id = $_GET['paper_id'];
-
-    $qry = "SELECT paper from papers where id='$paper_id' ";
-    $res = mysqli_query($db, $qry);
-    $row = mysqli_fetch_assoc($res);
-    $paper = $row['paper'];
-
-    // echo $paper;
-
+$paper_id = isset($_GET['paper_id']) ? (int)$_GET['paper_id'] : 0;
+$paper = '';
+try {
+    $row = $supabase->selectOne('papers', array(
+        'select' => 'id,paper',
+        'id' => 'eq.' . $paper_id,
+    ));
+    $paper = $row ? (string)$row['paper'] : '';
+} catch (Throwable $exception) {
+    $paper = '';
+}
 ?>
 
 

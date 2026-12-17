@@ -1,11 +1,8 @@
 <?php
 session_start();
-require("../db.php");
+require_once __DIR__ . '/../db.php';
 
-if (!isset($_SESSION['userid']) || !isset($_SESSION['usertype']) || $_SESSION['usertype'] !== 'admin') {
-    header("Location:../login/index_login.php");
-    exit;
-}
+sb_require_auth('admin', '../login/index_login.php');
 
 $message = '';
 $messageType = 'success';
@@ -19,17 +16,17 @@ $sectionsByDepartment = array(
 
 if (isset($_POST['Submit'])) {
     $academicYear = isset($_POST['acyear_radio']) && $_POST['acyear_radio'] === 'new'
-        ? trim(isset($_POST['acyear_new']) ? $_POST['acyear_new'] : '')
-        : trim(isset($_POST['acyear']) ? $_POST['acyear'] : '');
+        ? trim(isset($_POST['acyear_new']) ? (string)$_POST['acyear_new'] : '')
+        : trim(isset($_POST['acyear']) ? (string)$_POST['acyear'] : '');
     $subject = isset($_POST['subject_radio']) && $_POST['subject_radio'] === 'new'
-        ? trim(isset($_POST['subject_new']) ? $_POST['subject_new'] : '')
-        : trim(isset($_POST['subject']) ? $_POST['subject'] : '');
-    $courseCode = strtoupper(trim(isset($_POST['course_code']) ? $_POST['course_code'] : ''));
-    $lecturerName = trim(isset($_POST['lecturer_name']) ? $_POST['lecturer_name'] : '');
-    $department = isset($_POST['department']) ? $_POST['department'] : '';
+        ? trim(isset($_POST['subject_new']) ? (string)$_POST['subject_new'] : '')
+        : trim(isset($_POST['subject']) ? (string)$_POST['subject'] : '');
+    $courseCode = strtoupper(trim(isset($_POST['course_code']) ? (string)$_POST['course_code'] : ''));
+    $lecturerName = trim(isset($_POST['lecturer_name']) ? (string)$_POST['lecturer_name'] : '');
+    $department = isset($_POST['department']) ? (string)$_POST['department'] : '';
     $year = isset($_POST['year']) ? (int)$_POST['year'] : 0;
     $semester = isset($_POST['semester']) ? (int)$_POST['semester'] : 0;
-    $sectionBranch = isset($_POST['section_branch']) ? $_POST['section_branch'] : '';
+    $sectionBranch = isset($_POST['section_branch']) ? (string)$_POST['section_branch'] : '';
 
     if ($academicYear === '' || strlen($academicYear) > 12 || $subject === '' || strlen($subject) > 50 || !preg_match('/^\d{2}[A-Z]{2,}\d{2,}$/', $courseCode)) {
         $message = 'Enter an academic year, course code (for example 22DMO54), and course name.';
@@ -37,10 +34,7 @@ if (isset($_POST['Submit'])) {
     } elseif (!in_array($department, $departments, true)) {
         $message = 'Choose a valid department.';
         $messageType = 'danger';
-    } elseif ($department !== '' && !isset($sectionsByDepartment[$department])) {
-        $message = 'Choose a valid department.';
-        $messageType = 'danger';
-    } elseif ($department !== '' && $sectionBranch !== '' && !in_array($sectionBranch, $sectionsByDepartment[$department], true)) {
+    } elseif ($sectionBranch !== '' && !in_array($sectionBranch, $sectionsByDepartment[$department], true)) {
         $message = 'Choose a valid section or branch for the selected department.';
         $messageType = 'danger';
     }
@@ -54,70 +48,82 @@ if (isset($_POST['Submit'])) {
     }
 
     if ($message === '') {
-        $lookup = $db->prepare("SELECT userid, username, name, email FROM users WHERE usertype = 'faculty' AND name = ?");
-        $lookup->bind_param('s', $lecturerName);
-        $lookup->execute();
-        $facultyResult = $lookup->get_result();
-        $facultyCount = $facultyResult->num_rows;
-        $faculty = $facultyCount === 1 ? $facultyResult->fetch_assoc() : null;
-        $lookup->close();
+        try {
+            $facultyRows = $supabase->select('users', array(
+                'usertype' => 'eq.faculty',
+                'name' => 'eq.' . $lecturerName,
+                'select' => 'userid,username,name,email',
+            ));
+            $facultyCount = count($facultyRows);
 
-        if ($facultyCount === 0) {
-            $message = 'No faculty account has that exact name. Add the faculty member in Admin → Add User first, then enter the same name here.';
-            $messageType = 'danger';
-        } elseif ($facultyCount > 1) {
-            $message = 'More than one faculty account has that name. Give the accounts unique names in Admin → Add User first.';
-            $messageType = 'danger';
-        } else {
-            $facultyId = (int)$faculty['userid'];
-            $facultyUsername = $faculty['username'];
-            $facultyEmail = $faculty['email'];
-            $facultyPhone = '';
-            $emptyBranch = '';
-            $progress = 0;
-            $insert = $db->prepare(
-                "INSERT INTO subjects (course_code, fid, faculty_name, faculty_username, faculty_email, faculty_phone, department, branch, academic_year, subject_name, year, semester, section, progress) " .
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            );
-            $insert->bind_param(
-                'sissssssssiisi',
-                $courseCode,
-                $facultyId,
-                $lecturerName,
-                $facultyUsername,
-                $facultyEmail,
-                $facultyPhone,
-                $department,
-                $emptyBranch,
-                $academicYear,
-                $subject,
-                $year,
-                $semester,
-                $sectionBranch,
-                $progress
-            );
-            if ($insert->execute()) {
-                $assignedSid = (int)$insert->insert_id;
-                ensure_course_status($db, $assignedSid);
-                $message = 'Course assigned successfully.';
-            } else {
-                error_log('Course assignment insert failed: ' . $insert->error);
-                $message = ((int)$insert->errno === 1062)
-                    ? 'This course code is already assigned for that academic year, year, semester, and section.'
-                    : 'database error';
+            if ($facultyCount === 0) {
+                $message = 'No faculty account has that exact name. Add the faculty member in Admin → Add User first, then enter the same name here.';
                 $messageType = 'danger';
+            } elseif ($facultyCount > 1) {
+                $message = 'More than one faculty account has that name. Give the accounts unique names in Admin → Add User first.';
+                $messageType = 'danger';
+            } else {
+                $faculty = $facultyRows[0];
+                $inserted = $supabase->insert('subjects', array(
+                    'course_code' => $courseCode,
+                    'fid' => (int)$faculty['userid'],
+                    'faculty_name' => $lecturerName,
+                    'faculty_username' => (string)$faculty['username'],
+                    'faculty_email' => (string)$faculty['email'],
+                    'faculty_phone' => '',
+                    'department' => $department,
+                    'branch' => '',
+                    'academic_year' => $academicYear,
+                    'subject_name' => $subject,
+                    'year' => $year,
+                    'semester' => $semester,
+                    'section' => $sectionBranch,
+                    'progress' => 0,
+                ));
+                $assignedSid = !empty($inserted[0]['sid']) ? (int)$inserted[0]['sid'] : 0;
+                if ($assignedSid > 0) {
+                    ensure_course_status($supabase, $assignedSid);
+                }
+                $message = 'Course assigned successfully.';
+                $messageType = 'success';
             }
-            $insert->close();
+        } catch (SupabaseApiException $exception) {
+            error_log('Course assignment insert failed: ' . $exception->getMessage());
+            $message = $exception->isUniqueViolation()
+                ? 'This course code is already assigned for that academic year, year, semester, and section.'
+                : 'database error';
+            $messageType = 'danger';
+        } catch (Throwable $exception) {
+            error_log('Course assignment insert failed: ' . $exception->getMessage());
+            $message = 'database error';
+            $messageType = 'danger';
         }
     }
 }
 
-$yearList = $db->prepare('SELECT DISTINCT academic_year FROM subjects ORDER BY academic_year DESC');
-$yearList->execute();
-$ay = $yearList->get_result();
-$subjectList = $db->prepare('SELECT DISTINCT subject_name FROM subjects ORDER BY subject_name');
-$subjectList->execute();
-$sb = $subjectList->get_result();
+$ay = array();
+$sb = array();
+try {
+    $allSubjects = $supabase->select('subjects', array(
+        'select' => 'academic_year,subject_name',
+        'order' => 'academic_year.desc,subject_name.asc',
+    ));
+    $seenYears = array();
+    $seenSubjects = array();
+    foreach ($allSubjects as $row) {
+        if (!empty($row['academic_year']) && !isset($seenYears[$row['academic_year']])) {
+            $seenYears[$row['academic_year']] = true;
+            $ay[] = $row['academic_year'];
+        }
+        if (!empty($row['subject_name']) && !isset($seenSubjects[$row['subject_name']])) {
+            $seenSubjects[$row['subject_name']] = true;
+            $sb[] = $row['subject_name'];
+        }
+    }
+    sort($sb);
+} catch (Throwable $exception) {
+    error_log('Assign dropdown load failed: ' . $exception->getMessage());
+}
 
 include("../header/admin_header.php");
 ?>
@@ -150,8 +156,8 @@ include("../header/admin_header.php");
             <label><input type="radio" value="new" name="acyear_radio"> New</label>
         </div>
         <select name="acyear" id="acyear_select">
-            <?php while ($row = mysqli_fetch_assoc($ay)) { ?>
-                <option value="<?php echo htmlspecialchars($row['academic_year'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($row['academic_year'], ENT_QUOTES, 'UTF-8'); ?></option>
+            <?php foreach ($ay as $ayValue) { ?>
+                <option value="<?php echo htmlspecialchars($ayValue, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($ayValue, ENT_QUOTES, 'UTF-8'); ?></option>
             <?php } ?>
         </select>
         <input id="acyear_text" type="text" name="acyear_new" placeholder="New academic year" style="display:none;">
@@ -194,8 +200,8 @@ include("../header/admin_header.php");
             <label><input type="radio" value="new" name="subject_radio"> New</label>
         </div>
         <select id="subject_select" name="subject">
-            <?php while ($row = mysqli_fetch_assoc($sb)) { ?>
-                <option value="<?php echo htmlspecialchars($row['subject_name'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($row['subject_name'], ENT_QUOTES, 'UTF-8'); ?></option>
+            <?php foreach ($sb as $sbValue) { ?>
+                <option value="<?php echo htmlspecialchars($sbValue, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($sbValue, ENT_QUOTES, 'UTF-8'); ?></option>
             <?php } ?>
         </select>
         <input id="subject_text" type="text" name="subject_new" placeholder="New course name" style="display:none;">

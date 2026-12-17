@@ -1,18 +1,20 @@
 <?php
 if (session_status() !== PHP_SESSION_ACTIVE) session_start();
-require "../db.php";
+require_once __DIR__ . '/../db.php';
 
-if (!isset($_SESSION['userid'])) {
-	header("Location:../login/index_login.php");
-	exit;
-}
+sb_require_auth(null, '../login/index_login.php');
+
 if (isset($_GET['sid'])) {
 	$requestedSid = (int)$_GET['sid'];
-	$courseLookup = $db->prepare("SELECT sid, subject_name FROM subjects WHERE sid = ? AND fid = ? LIMIT 1");
-	$courseLookup->bind_param('ii', $requestedSid, $_SESSION['userid']);
-	$courseLookup->execute();
-	$assignedCourse = $courseLookup->get_result()->fetch_assoc();
-	$courseLookup->close();
+	try {
+		$assignedCourse = $supabase->selectOne('subjects', array(
+			'select' => 'sid,subject_name',
+			'sid' => 'eq.' . $requestedSid,
+			'fid' => 'eq.' . (int)$_SESSION['userid'],
+		));
+	} catch (Throwable $exception) {
+		$assignedCourse = null;
+	}
 	if (!$assignedCourse) {
 		header("Location:../dashboard/index.php");
 		exit;
@@ -23,16 +25,27 @@ if (isset($_GET['sid'])) {
 	exit;
 }
 
-include ("../login/header.php");
+include("../login/header.php");
 
 $fid = (int)$_SESSION['userid'];
-$yearQuery = $db->prepare("SELECT DISTINCT academic_year FROM subjects WHERE fid = ? ORDER BY academic_year DESC");
-$yearQuery->bind_param('i', $fid);
-$yearQuery->execute();
-$yearResult = $yearQuery->get_result();
 $academicYears = array();
-while ($yearRow = $yearResult->fetch_assoc()) $academicYears[] = $yearRow['academic_year'];
-$yearQuery->close();
+$allCourses = array();
+try {
+	$allCourses = $supabase->select('subjects', array(
+		'select' => '*',
+		'fid' => 'eq.' . $fid,
+		'order' => 'academic_year.desc,semester.asc,department.asc,section.asc,subject_name.asc',
+	));
+	$seenYears = array();
+	foreach ($allCourses as $c) {
+		if (!empty($c['academic_year']) && !isset($seenYears[$c['academic_year']])) {
+			$seenYears[$c['academic_year']] = true;
+			$academicYears[] = $c['academic_year'];
+		}
+	}
+} catch (Throwable $exception) {
+	error_log('Dashboard load failed: ' . $exception->getMessage());
+}
 
 $selectedYear = isset($_GET['acyear']) && in_array($_GET['acyear'], $academicYears, true)
 	? $_GET['acyear']
@@ -40,27 +53,45 @@ $selectedYear = isset($_GET['acyear']) && in_array($_GET['acyear'], $academicYea
 $semesters = array();
 if ($selectedYear !== '') {
 	$_SESSION['academic_year'] = $selectedYear;
-	$courseQuery = $db->prepare("SELECT * FROM subjects WHERE academic_year = ? AND fid = ? ORDER BY semester, department, section, subject_name");
-	$courseQuery->bind_param('si', $selectedYear, $fid);
-	$courseQuery->execute();
-	$courseResult = $courseQuery->get_result();
-	while ($course = $courseResult->fetch_assoc()) {
+	foreach ($allCourses as $course) {
+		if ($course['academic_year'] !== $selectedYear) {
+			continue;
+		}
 		$semesterNumber = (int)$course['semester'];
-		if (!isset($semesters[$semesterNumber])) $semesters[$semesterNumber] = array();
+		if (!isset($semesters[$semesterNumber])) {
+			$semesters[$semesterNumber] = array();
+		}
 		$semesters[$semesterNumber][] = $course;
 	}
-	$courseQuery->close();
 }
 
-function renderSubjectCards($subjects, $db) {
+$progressBySid = array();
+try {
+	$progressRows = $supabase->select('course_progress_view', array(
+		'select' => 'sid,progress_percent',
+		'fid' => 'eq.' . $fid,
+	));
+	foreach ($progressRows as $pr) {
+		$progressBySid[(int)$pr['sid']] = (int)$pr['progress_percent'];
+	}
+} catch (Throwable $exception) {
+	error_log('Course progress view query failed: ' . $exception->getMessage());
+}
+
+function renderSubjectCards($subjects, $supabase) {
+	global $progressBySid;
 	foreach ($subjects as $row) {
 		$sid = (int)$row['sid'];
-		$status = ensure_course_status($db, $sid);
-		$progress = 0;
-		foreach (array('individual_time_table', 'class_time_table', 'course_plan', 'lesson_plan', 'assignment', 'mid', 'remedial', 'tutorial', 'quiz', 'co_po', 'notes') as $field) {
-			if (isset($status[$field]) && $status[$field] === 'Completed') $progress++;
+		if (isset($progressBySid[$sid])) {
+			$progress = $progressBySid[$sid];
+		} else {
+			$status = ensure_course_status($supabase, $sid);
+			$completed = 0;
+			foreach (array('individual_time_table', 'class_time_table', 'course_plan', 'lesson_plan', 'assignment', 'mid', 'remedial', 'tutorial', 'quiz', 'co_po', 'notes') as $field) {
+				if (isset($status[$field]) && $status[$field] === 'Completed') $completed++;
+			}
+			$progress = (int)floor(($completed / 11) * 100);
 		}
-		$progress = floor(($progress / 11) * 100);
 		$subjectName = htmlspecialchars($row['subject_name'], ENT_QUOTES, 'UTF-8');
 		$department = isset($row['department']) ? $row['department'] : '';
 		if ($department === 'CSBS') $department = 'ICBS';

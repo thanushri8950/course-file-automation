@@ -1,59 +1,53 @@
 <?php
-// session_start();
-require("../db.php");
-include ("../header/header.php");
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+require_once __DIR__ . '/../db.php';
+sb_require_auth(null, '../login/index_login.php');
 
-$id = $_SESSION['userid'];
-$sid = $_SESSION['sid'];
-$hasdata = 0;
-$qry = "SELECT data from tutorial where sid='$sid' ";
-$res = mysqli_query($db, $qry);
-$row = mysqli_fetch_assoc($res);
-$count = mysqli_num_rows($res);
-if($count) 
-{
-    $remedial = $row['data'];
-    $hasdata = 1;
+$sid = isset($_SESSION['sid']) ? (int)$_SESSION['sid'] : 0;
+$courseAccess = sb_verify_course_access($supabase, $sid);
+if (!$courseAccess) {
+    header('Location: ../dashboard/index.php');
+    exit;
 }
-// if (mysqli_num_rows($res)) 
 
-if (isset($_POST['save_tutorial']))
-{
-    $data = $_POST['data'];
-
-    if ($hasdata == 1)
-    {
-      $qry = "UPDATE tutorial set data='$data' where sid='$sid' ";
-      mysqli_query($db, $qry);
+$count = 0;
+$remedial = '';
+try {
+    $row = $supabase->selectOne('tutorial', array('select' => 'data', 'sid' => 'eq.' . $sid));
+    if ($row) {
+        $remedial = (string)$row['data'];
+        $count = 1;
     }
-    else
-    {
-        $qry = "INSERT INTO tutorial VALUES ('$sid', '$data')";
-        mysqli_query($db, $qry);
+} catch (Throwable $exception) {
+    error_log('Fetch tutorial failed: ' . $exception->getMessage());
+}
+
+if (isset($_POST['save_tutorial'])) {
+    $data = isset($_POST['data']) ? (string)$_POST['data'] : '';
+    try {
+        $supabase->insert('tutorial', array('sid' => $sid, 'data' => $data), array('upsert' => true, 'on_conflict' => 'sid'));
+    } catch (Throwable $exception) {
+        error_log('Save tutorial failed: ' . $exception->getMessage());
     }
-
-    ?><script type="text/javascript">window.location.href="index.php";</script><?php
-
+    header('Location: index.php');
+    exit;
 }
 
-// Send to Admin
-$qry = "SELECT tutorial from status where sid='$sid' ";
-$sta = mysqli_fetch_assoc(mysqli_query($db,$qry))['tutorial'];
+$statusRow = ensure_course_status($supabase, $sid);
+$sta = isset($statusRow['tutorial']) ? (string)$statusRow['tutorial'] : '';
 
-if (isset($_GET['send']))
-{
-    $value = $sta;
-    if(substr($sta, 0, 5) != "_req_") $value = "_req_".$value;
-    else $value = substr($sta, 5);
-    
-    $qry = "UPDATE status set tutorial='$value' where sid='$sid' ";
-    mysqli_query($db,$qry);
-    // echo $qry;
-    
-    ?><script type="text/javascript">window.location.href="index.php"</script><?php
+if (isset($_GET['send'])) {
+    $value = (substr($sta, 0, 5) !== '_req_') ? ('_req_' . $sta) : substr($sta, 5);
+    try {
+        $supabase->update('status', array('sid' => 'eq.' . $sid), array('tutorial' => $value));
+    } catch (Throwable $exception) {
+        error_log('Tutorial status update failed: ' . $exception->getMessage());
+    }
+    header('Location: index.php');
+    exit;
 }
-// End
 
+include('../header/header.php');
 ?>
 
 <!DOCTYPE html>
